@@ -1,0 +1,49 @@
+// ไฟล์นี้กำหนดว่าจะให้ผู้ดูแลเห็นข้อมูลผู้พัฒนาหรือไม่
+import { NextResponse } from "next/server";
+import { getCurrentUser } from "@/lib/auth";
+import { getDatabase } from "@/lib/db";
+import { requirePermission } from "@/lib/permissions";
+import { readJsonObject } from "@/lib/request";
+import { validateCsrfToken } from "@/lib/csrf";
+import { writeAuditLog } from "@/lib/audit";
+
+export async function POST(request: Request) {
+  try {
+    const actor = await getCurrentUser();
+    if (!actor) return NextResponse.json({ error: "กรุณาเข้าสู่ระบบ" }, { status: 401 });
+    await requirePermission(actor.id, "users.manage");
+
+    const body = await readJsonObject(request);
+    if (!body || typeof body.visible !== "boolean") {
+      return NextResponse.json({ error: "ข้อมูลไม่ถูกต้อง" }, { status: 400 });
+    }
+
+    if (!(await validateCsrfToken(request))) {
+      return NextResponse.json({ error: "CSRF token ไม่ถูกต้องหรือขาดหายไป" }, { status: 403 });
+    }
+
+    const visible = body.visible;
+
+    const db = getDatabase();
+    const connection = await db.getConnection();
+    try {
+      await connection.beginTransaction();
+      await connection.execute(
+        "INSERT INTO site_settings (`key`, value) VALUES ('developer_visible_to_admins', ?) ON DUPLICATE KEY UPDATE value = VALUES(value)",
+        [visible ? '1' : '0'],
+      );
+      await writeAuditLog(connection, actor.id, "developer_visibility.changed", "setting", "developer_visible_to_admins", { visible });
+      await connection.commit();
+    } catch (error) {
+      await connection.rollback();
+      throw error;
+    } finally {
+      connection.release();
+    }
+
+    return NextResponse.json({ ok: true, developerVisibleToAdmins: visible });
+  } catch (error) {
+    const status = error instanceof Error && error.message === "FORBIDDEN" ? 403 : 503;
+    return NextResponse.json({ error: status === 403 ? "ไม่มีสิทธิ์จัดการบัญชี" : "ไม่สามารถบันทึกการอนุญาตได้" }, { status });
+  }
+}
