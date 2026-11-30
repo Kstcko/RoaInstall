@@ -5,6 +5,7 @@ import { getDatabase } from "@/lib/db";
 import { requirePermission } from "@/lib/permissions";
 import { readJsonObject } from "@/lib/request";
 import { writeAuditLog } from "@/lib/audit";
+import { validateCsrfToken } from "@/lib/csrf";
 
 export async function PATCH(request: Request, context: { params: Promise<{ jobId: string }> }) {
   try {
@@ -16,6 +17,11 @@ export async function PATCH(request: Request, context: { params: Promise<{ jobId
     if (!body) return NextResponse.json({ error: "ข้อมูลไม่ถูกต้อง" }, { status: 400 });
     const next = body.status;
     if (next !== "waiting" && next !== "progress" && next !== "done") return NextResponse.json({ error: "สถานะไม่ถูกต้อง" }, { status: 400 });
+
+    if (!(await validateCsrfToken(request))) {
+      return NextResponse.json({ error: "CSRF token ไม่ถูกต้องหรือขาดหายไป" }, { status: 403 });
+    }
+
     let reauthenticated = false;
     if (next === "done") {
       if (typeof body.username !== "string" || body.username.length > 80 || typeof body.password !== "string" || !body.password || body.password.length > 256) return NextResponse.json({ error: "ต้องยืนยัน Username และ Password" }, { status: 400 });

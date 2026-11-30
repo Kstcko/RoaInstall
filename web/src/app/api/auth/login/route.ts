@@ -3,6 +3,7 @@ import { createSession, verifyPassword } from "@/lib/auth";
 import { getDatabase } from "@/lib/db";
 import { clearFailedAttempts, getRateLimitKey, isRateLimited, recordFailedAttempt } from "@/lib/rate-limit";
 import { readJsonObject } from "@/lib/request";
+import { setCsrfCookie, validateCsrfToken, generateCsrfToken } from "@/lib/csrf";
 
 const MAX_LOGIN_ATTEMPTS = 5;
 const LOCK_MINUTES = 15;
@@ -12,6 +13,10 @@ export async function POST(request: Request) {
   try {
     const body = await readJsonObject(request);
     if (!body) return NextResponse.json({ error: "ข้อมูลไม่ถูกต้อง" }, { status: 400 });
+
+    if (!(await validateCsrfToken(request))) {
+      return NextResponse.json({ error: "CSRF token ไม่ถูกต้องหรือขาดหายไป" }, { status: 403 });
+    }
 
     const identifier = typeof body.username === "string" ? body.username.trim() : "";
     const password = typeof body.password === "string" ? body.password : "";
@@ -49,6 +54,7 @@ export async function POST(request: Request) {
     await db.execute("UPDATE users SET last_login_at=UTC_TIMESTAMP(3) WHERE id=?", [user.id]);
     stage = "create_session";
     await createSession(user.id);
+    await setCsrfCookie(generateCsrfToken());
     return NextResponse.json({ ok: true });
   } catch (error: unknown) {
     const e = error as { name?: string; code?: string; errno?: number; sqlState?: string };

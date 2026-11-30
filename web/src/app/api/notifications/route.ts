@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { getCurrentUser } from "@/lib/auth";
 import { getDatabase } from "@/lib/db";
 import { readJsonObject } from "@/lib/request";
+import { validateCsrfToken } from "@/lib/csrf";
 
 export async function GET() {
   try {
@@ -31,6 +32,11 @@ export async function PATCH(request: Request) {
     if (!body || (body.all !== true && !/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(id))) {
       return NextResponse.json({ error: "ข้อมูลการแจ้งเตือนไม่ถูกต้อง" }, { status: 400 });
     }
+
+    if (!(await validateCsrfToken(request))) {
+      return NextResponse.json({ error: "CSRF token ไม่ถูกต้องหรือขาดหายไป" }, { status: 403 });
+    }
+
     if (body.all === true) {
       await getDatabase().execute("UPDATE user_notifications SET read_at=UTC_TIMESTAMP(3) WHERE user_id=? AND read_at IS NULL", [user.id]);
     } else {

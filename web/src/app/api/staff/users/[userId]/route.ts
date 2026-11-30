@@ -4,6 +4,7 @@ import { getDatabase } from "@/lib/db";
 import { requirePermission } from "@/lib/permissions";
 import { readJsonObject } from "@/lib/request";
 import { writeAuditLog } from "@/lib/audit";
+import { validateCsrfToken } from "@/lib/csrf";
 
 type RouteContext = { params: Promise<{ userId: string }> };
 
@@ -20,6 +21,11 @@ export async function PATCH(request: Request, context: RouteContext) {
     if (!body || (body.active !== undefined && typeof body.active !== "boolean") || (body.role !== undefined && typeof body.role !== "string") || (body.displayName !== undefined && typeof body.displayName !== "string") || (body.email !== undefined && typeof body.email !== "string")) {
       return NextResponse.json({ error: "ข้อมูลไม่ถูกต้อง" }, { status: 400 });
     }
+
+    if (!(await validateCsrfToken(request))) {
+      return NextResponse.json({ error: "CSRF token ไม่ถูกต้องหรือขาดหายไป" }, { status: 403 });
+    }
+
     const active = body.active as boolean | undefined;
     const roleCode = body.role as string | undefined;
     const displayName = body.displayName === undefined ? undefined : (body.displayName as string).trim();

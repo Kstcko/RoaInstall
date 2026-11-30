@@ -5,6 +5,7 @@ import { getDatabase } from "@/lib/db";
 import { requirePermission } from "@/lib/permissions";
 import { readJsonObject } from "@/lib/request";
 import { writeAuditLog } from "@/lib/audit";
+import { validateCsrfToken } from "@/lib/csrf";
 
 export async function GET() {
   try {
@@ -31,6 +32,10 @@ export async function POST(request: Request) {
     await requirePermission(actor.id, "users.manage");
     const body = await readJsonObject(request);
     if (!body) return NextResponse.json({ error: "ข้อมูลไม่ถูกต้อง" }, { status: 400 });
+
+    if (!(await validateCsrfToken(request))) {
+      return NextResponse.json({ error: "CSRF token ไม่ถูกต้องหรือขาดหายไป" }, { status: 403 });
+    }
 
     const username = typeof body.username === "string" ? body.username.trim() : "";
     const email = typeof body.email === "string" ? body.email.trim().toLowerCase() : "";

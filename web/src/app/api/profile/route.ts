@@ -3,6 +3,7 @@ import { destroySession, getCurrentUser, hashPassword, verifyPassword } from "@/
 import { getDatabase } from "@/lib/db";
 import { readJsonObject } from "@/lib/request";
 import { writeAuditLog } from "@/lib/audit";
+import { validateCsrfToken } from "@/lib/csrf";
 
 export async function PATCH(request: Request) {
   try {
@@ -10,6 +11,10 @@ export async function PATCH(request: Request) {
     if (!actor) return NextResponse.json({ error: "กรุณาเข้าสู่ระบบ" }, { status: 401 });
     const body = await readJsonObject(request);
     if (!body) return NextResponse.json({ error: "ข้อมูลไม่ถูกต้อง" }, { status: 400 });
+
+    if (!(await validateCsrfToken(request))) {
+      return NextResponse.json({ error: "CSRF token ไม่ถูกต้องหรือขาดหายไป" }, { status: 403 });
+    }
 
     const displayName = typeof body.displayName === "string" ? body.displayName.trim() : "";
     const currentPassword = typeof body.currentPassword === "string" ? body.currentPassword : "";

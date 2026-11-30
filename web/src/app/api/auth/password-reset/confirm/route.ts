@@ -5,6 +5,7 @@ import { getDatabase } from "@/lib/db";
 import { hashPassword } from "@/lib/auth";
 import { readJsonObject } from "@/lib/request";
 import { writeAuditLog } from "@/lib/audit";
+import { validateCsrfToken } from "@/lib/csrf";
 
 export async function POST(request: Request) {
   const body = await readJsonObject(request);
@@ -18,6 +19,9 @@ export async function POST(request: Request) {
   }
 
   const tokenHash = createHash("sha256").update(token).digest("hex");
+  if (!(await validateCsrfToken(request))) {
+    return NextResponse.json({ error: "CSRF token ไม่ถูกต้องหรือขาดหายไป" }, { status: 403 });
+  }
   let connection: PoolConnection | undefined;
   try {
     connection = await getDatabase().getConnection();

@@ -4,7 +4,10 @@ import { getDatabase } from "./db";
 
 export function getRateLimitKey(request: Request, scope: string, identifier: string): string {
   const secret = process.env.AUTH_SECRET || "development-only-login-throttle-key";
-  const address = request.headers.get("x-real-ip")?.trim() || "unknown";
+  const forwardedFor = request.headers.get("x-forwarded-for")?.trim();
+  const address = forwardedFor
+    ? forwardedFor.split(",")[0].trim()
+    : request.headers.get("x-real-ip")?.trim() || "unknown";
   return createHmac("sha256", secret)
     .update(`${scope}\0${identifier.toLowerCase()}\0${address}`)
     .digest("hex");

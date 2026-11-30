@@ -114,7 +114,7 @@ export default function InstallReportForm({ jobs, onSaved }: { jobs: EligibleJob
     setMessage("กำลังปรับขนาดและบันทึกรูปภาพ…");
     try {
       const photos = await Promise.all(files.map(compressPhoto));
-      if (photos.reduce((sum, photo) => sum + photo.length, 0) > 4_000_000) throw new Error("รูปภาพรวมมีขนาดใหญ่เกินไป กรุณาเลือกภาพที่เล็กลง");
+      if (photos.reduce((sum, photo) => sum + photo.length, 0) > 3_000_000) throw new Error("รูปภาพรวมมีขนาดใหญ่เกินไป กรุณาเลือกภาพที่เล็กลง");
       const response = await fetch("/api/reports/install", {
         method: "POST",
         headers: { "Content-Type": "application/json" },

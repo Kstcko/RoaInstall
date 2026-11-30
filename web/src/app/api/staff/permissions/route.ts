@@ -3,6 +3,7 @@ import { getCurrentUser } from "@/lib/auth";
 import { getDatabase } from "@/lib/db";
 import { readJsonObject } from "@/lib/request";
 import { writeAuditLog } from "@/lib/audit";
+import { validateCsrfToken } from "@/lib/csrf";
 
 async function requireAdmin() {
   const user = await getCurrentUser();
@@ -35,6 +36,11 @@ export async function PATCH(request: Request) {
     if (!body || typeof body.roleCode !== "string" || !Array.isArray(body.permissions) || !body.permissions.every((item) => typeof item === "string")) {
       return NextResponse.json({ error: "ข้อมูล Permission ไม่ถูกต้อง" }, { status: 400 });
     }
+
+    if (!(await validateCsrfToken(request))) {
+      return NextResponse.json({ error: "CSRF token ไม่ถูกต้องหรือขาดหายไป" }, { status: 403 });
+    }
+
     if (body.roleCode === "admin") return NextResponse.json({ error: "ไม่อนุญาตให้แก้สิทธิ์ Admin เพื่อป้องกันการล็อกตัวเองออกจากระบบ" }, { status: 409 });
 
     const db = getDatabase();

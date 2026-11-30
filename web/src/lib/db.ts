@@ -23,7 +23,10 @@ export function getDatabase(): Pool {
       enableKeepAlive: true,
       timezone: "Z",
       dateStrings: true,
-      ssl: { rejectUnauthorized: true },
+      ssl: {
+        rejectUnauthorized: true,
+        ...(process.env.TIDB_CA_CERT ? { ca: process.env.TIDB_CA_CERT } : {}),
+      },
     });
   }
   return pool;

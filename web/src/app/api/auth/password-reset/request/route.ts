@@ -4,6 +4,7 @@ import { getDatabase } from "@/lib/db";
 import { sendPasswordResetEmail } from "@/lib/email";
 import { getRateLimitKey, isRateLimited, recordFailedAttempt } from "@/lib/rate-limit";
 import { readJsonObject } from "@/lib/request";
+import { validateCsrfToken } from "@/lib/csrf";
 
 const GENERIC_RESPONSE = { message: "หากอีเมลนี้มีบัญชีอยู่ ระบบจะส่งลิงก์ตั้งรหัสผ่านให้" };
 
@@ -14,6 +15,10 @@ export async function POST(request: Request) {
     const email = typeof body?.email === "string" ? body.email.trim().toLowerCase() : "";
     if (!email || email.length > 254 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
       return NextResponse.json({ error: "กรุณากรอกอีเมลให้ถูกต้อง" }, { status: 400 });
+    }
+
+    if (!(await validateCsrfToken(request))) {
+      return NextResponse.json({ error: "CSRF token ไม่ถูกต้องหรือขาดหายไป" }, { status: 403 });
     }
     if (process.env.NODE_ENV === "production" && (!process.env.AUTH_SECRET || process.env.AUTH_SECRET.length < 32)) {
       throw new Error("AUTH_SECRET_NOT_CONFIGURED");

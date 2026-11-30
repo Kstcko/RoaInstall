@@ -5,6 +5,7 @@ import { getDatabase } from "@/lib/db";
 import { requirePermission } from "@/lib/permissions";
 import { isIsoDate, readJsonObject } from "@/lib/request";
 import { writeAuditLog } from "@/lib/audit";
+import { validateCsrfToken } from "@/lib/csrf";
 
 const PAGE_SIZE = 50;
 const statuses = ["waiting", "progress", "done"] as const;
@@ -108,6 +109,11 @@ export async function POST(request: Request) {
 
     const body = await readJsonObject(request);
     if (!body) return NextResponse.json({ error: "ข้อมูลไม่ถูกต้อง" }, { status: 400 });
+
+    if (!(await validateCsrfToken(request))) {
+      return NextResponse.json({ error: "CSRF token ไม่ถูกต้องหรือขาดหายไป" }, { status: 403 });
+    }
+
     const jobNumber = typeof body.jobNumber === "string" ? body.jobNumber.trim() : "";
     const jobName = typeof body.jobName === "string" ? body.jobName.trim() : null;
     const supervisorId = typeof body.supervisorId === "string" ? body.supervisorId : "";

@@ -5,6 +5,7 @@ import { getDatabase } from "@/lib/db";
 import { requirePermission } from "@/lib/permissions";
 import { readJsonObject } from "@/lib/request";
 import { writeAuditLog } from "@/lib/audit";
+import { validateCsrfToken } from "@/lib/csrf";
 
 type Context = { params: Promise<{ jobId: string }> };
 const uuidPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
@@ -41,6 +42,11 @@ export async function PUT(request: Request, context: Context) {
     if (!uuidPattern.test(jobId)) return NextResponse.json({ error: "รหัสงานไม่ถูกต้อง" }, { status: 400 });
     const body = await readJsonObject(request);
     if (!body || !Array.isArray(body.items) || body.items.length > 100) return NextResponse.json({ error: "รายการอุปกรณ์ไม่ถูกต้อง" }, { status: 400 });
+
+    if (!(await validateCsrfToken(request))) {
+      return NextResponse.json({ error: "CSRF token ไม่ถูกต้องหรือขาดหายไป" }, { status: 403 });
+    }
+
     const items = body.items.map((value) => {
       if (!value || typeof value !== "object" || Array.isArray(value)) return null;
       const item = value as Record<string, unknown>;
@@ -55,7 +61,7 @@ export async function PUT(request: Request, context: Context) {
     });
     if (items.some((item) => item === null)) return NextResponse.json({ error: "กรุณาตรวจชื่ออุปกรณ์ Serial Number และแผนก" }, { status: 400 });
     const normalizedItems = items as { id: string | null; itemName: string; serialNumber: string | null; department: string | null; assignedUserId: string | null }[];
-    const serials = normalizedItems.map((item) => item.serialNumber?.toLocaleLowerCase()).filter((value): value is string => Boolean(value));
+    const serials = normalizedItems.map((item) => item.serialNumber?.toLowerCase()).filter((value): value is string => Boolean(value));
     if (new Set(serials).size !== serials.length) return NextResponse.json({ error: "Serial Number ซ้ำกันในงานเดียวกัน" }, { status: 400 });
 
     connection = await getDatabase().getConnection();

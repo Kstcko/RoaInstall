@@ -5,6 +5,7 @@ import { getDatabase } from "@/lib/db";
 import { writeAuditLog } from "@/lib/audit";
 import { requirePermission } from "@/lib/permissions";
 import { readJsonObject } from "@/lib/request";
+import { validateCsrfToken } from "@/lib/csrf";
 
 const PHOTO_LIMIT = 600_000;
 const TOTAL_PHOTO_LIMIT = 3_000_000;
@@ -86,6 +87,10 @@ export async function POST(request: Request) {
     }
     const photos = validatePhotos(body.photos);
     if (!photos) return NextResponse.json({ error: "แนบรูป JPG, PNG หรือ WEBP 1–5 รูป รวมไม่เกิน 3 MB" }, { status: 400 });
+
+    if (!(await validateCsrfToken(request))) {
+      return NextResponse.json({ error: "CSRF token ไม่ถูกต้องหรือขาดหายไป" }, { status: 403 });
+    }
 
     connection = await getDatabase().getConnection();
     await connection.beginTransaction();

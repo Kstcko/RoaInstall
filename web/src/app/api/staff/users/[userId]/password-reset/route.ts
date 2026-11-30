@@ -6,6 +6,7 @@ import { sendPasswordResetEmail } from "@/lib/email";
 import { requirePermission } from "@/lib/permissions";
 import { getRateLimitKey, isRateLimited, recordFailedAttempt } from "@/lib/rate-limit";
 import { writeAuditLog } from "@/lib/audit";
+import { validateCsrfToken } from "@/lib/csrf";
 
 type Context = { params: Promise<{ userId: string }> };
 const uuidPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
@@ -25,6 +26,10 @@ export async function POST(request: Request, context: Context) {
     const rateKey = getRateLimitKey(request, "staff-password-reset", `${actor.id}:${userId}`);
     if (await isRateLimited(rateKey)) return NextResponse.json({ error: "ส่งคำขอถี่เกินไป กรุณารอสักครู่" }, { status: 429, headers: { "Retry-After": "900" } });
     await recordFailedAttempt(rateKey, 5);
+
+    if (!(await validateCsrfToken(request))) {
+      return NextResponse.json({ error: "CSRF token ไม่ถูกต้องหรือขาดหายไป" }, { status: 403 });
+    }
 
     const [rows] = await getDatabase().execute("SELECT email,display_name AS displayName FROM users WHERE id=? AND is_active=1", [userId]);
     const target = (rows as { email: string; displayName: string }[])[0];

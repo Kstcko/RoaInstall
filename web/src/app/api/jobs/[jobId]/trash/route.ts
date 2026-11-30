@@ -3,6 +3,7 @@ import { getCurrentUser } from "@/lib/auth";
 import { getDatabase } from "@/lib/db";
 import { requirePermission } from "@/lib/permissions";
 import { writeAuditLog } from "@/lib/audit";
+import { validateCsrfToken } from "@/lib/csrf";
 
 type RouteContext = { params: Promise<{ jobId: string }> };
 
@@ -20,8 +21,11 @@ function failure(error: unknown) {
   return NextResponse.json({ error: "ไม่สามารถทำรายการถังขยะได้" }, { status: 503 });
 }
 
-export async function POST(_request: Request, context: RouteContext) {
+export async function POST(request: Request, context: RouteContext) {
   try {
+    if (!(await validateCsrfToken(request))) {
+      return NextResponse.json({ error: "CSRF token ไม่ถูกต้องหรือขาดหายไป" }, { status: 403 });
+    }
     const auth = await getUser("jobs.delete");
     if (auth.response) return auth.response;
     const { jobId } = await context.params;
@@ -50,8 +54,11 @@ export async function POST(_request: Request, context: RouteContext) {
   }
 }
 
-export async function PATCH(_request: Request, context: RouteContext) {
+export async function PATCH(request: Request, context: RouteContext) {
   try {
+    if (!(await validateCsrfToken(request))) {
+      return NextResponse.json({ error: "CSRF token ไม่ถูกต้องหรือขาดหายไป" }, { status: 403 });
+    }
     const auth = await getUser("trash.restore");
     if (auth.response) return auth.response;
     const { jobId } = await context.params;
@@ -80,8 +87,11 @@ export async function PATCH(_request: Request, context: RouteContext) {
   }
 }
 
-export async function DELETE(_request: Request, context: RouteContext) {
+export async function DELETE(request: Request, context: RouteContext) {
   try {
+    if (!(await validateCsrfToken(request))) {
+      return NextResponse.json({ error: "CSRF token ไม่ถูกต้องหรือขาดหายไป" }, { status: 403 });
+    }
     const auth = await getUser("trash.permanent_delete");
     if (auth.response) return auth.response;
     const { jobId } = await context.params;
