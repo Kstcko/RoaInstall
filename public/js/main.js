@@ -234,6 +234,21 @@ document.addEventListener('DOMContentLoaded', function () {
     '"': '&quot;'
   }[character]));
 
+  // แสดงรายการอุปกรณ์จริง (ชื่ออุปกรณ์, Serial Number, แผนก) ในช่อง Serial Number
+  // งานหนึ่งอาจมีหลายรายการ จึงแสดงทีละบรรทัดโดยไม่ทิ้งหรือซ้ำค่า
+  const renderTaskItems = task => {
+    const items = Array.isArray(task.items) ? task.items : [];
+    if (!items.length) {
+      return escapeText(task.assetIdentifier || '-');
+    }
+    return items.map(item => {
+      const serial = escapeText(item.serialNumber || '-');
+      const department = item.department ? ' (' + escapeText(item.department) + ')' : '';
+      const itemName = item.itemName ? ' - ' + escapeText(item.itemName) : '';
+      return serial + department + itemName;
+    }).join('<br>');
+  };
+
   const statusNames = {
     waiting: 'รอดำเนินการ',
     progress: 'กำลังดำเนินการ',
@@ -964,22 +979,22 @@ document.addEventListener('DOMContentLoaded', function () {
         <td>${escapeText(task.taskId || task.id)}</td>
         <td>${escapeText(task.department)}</td>
         <td>${escapeText(task.detail)}</td>
-        <td>${escapeText(task.assetIdentifier || '-')}</td>
+        <td>${renderTaskItems(task)}</td>
         <td>${escapeText(task.date)}</td>
         <td>${escapeText(task.dueAt || '-')}</td>
         <td>
-          ${TaskStore.hasPermission('tasks.edit')
+          ${TaskStore.hasPermission('tasks.assign')
             ? `<select class="technician-select" data-technician-id="${escapeText(task.id)}" aria-label="เลือกช่างที่รับผิดชอบสำหรับงาน ${escapeText(task.taskId || task.id)}">
-                <option value="">ยังไม่มอบหมาย</option>
+                <option value="">รอมอบหมายหัวหน้าช่าง</option>
                 ${task.technician && !technicians.some(technician => technician.name === task.technician)
                   ? `<option value="legacy" selected>${escapeText(task.technician)} (เดิม)</option>`
                   : ''}
                 ${technicians.map(technician => `<option value="${escapeText(technician.id)}" ${technician.name === task.technician ? 'selected' : ''}>${escapeText(technician.name)}${technician.role === 'head_technician' ? ' (หัวหน้าช่าง)' : ''}</option>`).join('')}
               </select>`
-            : escapeText(task.technician || '-')}
+            : escapeText(task.technician || 'รอมอบหมายหัวหน้าช่าง')}
         </td>
         <td>
-          ${TaskStore.hasPermission('tasks.edit')
+          ${TaskStore.hasPermission('tasks.assign')
             ? `<select class="technician-select" data-assistant-id="${escapeText(task.id)}" aria-label="เลือกช่างที่ช่วยเหลือสำหรับงาน ${escapeText(task.taskId || task.id)}">
                 <option value="">ไม่มีช่างช่วยเหลือ</option>
                 ${task.installationAssistant && !assistants.some(assistant => assistant.name === task.installationAssistant)
@@ -1125,6 +1140,21 @@ document.addEventListener('DOMContentLoaded', function () {
         const form = document.getElementById('statusForm');
         if (!dialog || !form) return;
 
+        // ถ้าเปลี่ยนเป็น "เสร็จแล้ว" ให้แสดงช่องยืนยันชื่อผู้ใช้/รหัสผ่าน
+        const reauthFields = document.getElementById('statusReauthFields');
+        if (reauthFields) {
+          const needsReauth = select.value === 'done';
+          reauthFields.hidden = !needsReauth;
+          if (needsReauth) {
+            document.getElementById('statusUsername')?.focus();
+          } else {
+            const usernameInput = document.getElementById('statusUsername');
+            const passwordInput = document.getElementById('statusPassword');
+            if (usernameInput) usernameInput.value = '';
+            if (passwordInput) passwordInput.value = '';
+          }
+        }
+
         dialog.hidden = false;
         form.querySelector('[type="submit"]')?.focus();
         form.dataset.taskId = select.dataset.statusId;
@@ -1147,6 +1177,8 @@ document.addEventListener('DOMContentLoaded', function () {
       dialog.hidden = true;
       form.reset();
       errorMessage.textContent = '';
+      const reauthFields = document.getElementById('statusReauthFields');
+      if (reauthFields) reauthFields.hidden = true;
       showTasks();
     };
 
@@ -1158,9 +1190,17 @@ document.addEventListener('DOMContentLoaded', function () {
       submitButton.disabled = true;
 
       try {
+        // เก็บชื่อผู้ใช้/รหัสผ่านเฉพาะกรณีเปลี่ยนเป็น "เสร็จแล้ว"
+        const credentials = form.dataset.newStatus === 'done'
+          ? {
+            username: document.getElementById('statusUsername')?.value || '',
+            password: document.getElementById('statusPassword')?.value || ''
+          }
+          : {};
         await TaskStore.updateStatus(
           form.dataset.taskId,
-          form.dataset.newStatus
+          form.dataset.newStatus,
+          credentials
         );
         closeDialog();
       } catch (error) {
@@ -1220,6 +1260,32 @@ document.addEventListener('DOMContentLoaded', function () {
       });
     }
 
+    // โหลดรายชื่อหัวหน้าช่าง/ผู้ช่วยเฉพาะผู้ที่มีสิทธิ์มอบหมาย (Head Technician)
+    const technicianSelect = document.getElementById('technicianId');
+    const assistantSelect = document.getElementById('assistantId');
+    const assignRow = technicianSelect ? technicianSelect.closest('.work-row') : null;
+    const canAssign = TaskStore.hasPermission('tasks.assign');
+    if (!canAssign) {
+      // ผู้ไม่มีสิทธิ์มอบหมาย ไม่ต้องเลือกหัวหน้าช่าง บันทึกงานโดยไม่มีผู้รับผิดชอบได้
+      if (assignRow) assignRow.hidden = true;
+    } else {
+      try {
+        const [technicians, assistants] = await Promise.all([getTechnicians(), getAssistants()]);
+        if (technicianSelect) {
+          technicianSelect.innerHTML = '<option value="">รอมอบหมายหัวหน้าช่าง</option>'
+            + technicians.map(user => `<option value="${escapeText(user.id)}">${escapeText(user.name)}${user.role === 'head_technician' ? ' (หัวหน้าช่าง)' : ''}</option>`).join('');
+        }
+        if (assistantSelect) {
+          assistantSelect.innerHTML = '<option value="">ไม่ระบุ</option>'
+            + assistants.map(user => `<option value="${escapeText(user.id)}">${escapeText(user.name)}${user.role === 'intern' ? ' (นักศึกษาฝึกงาน)' : ''}</option>`).join('');
+        }
+      } catch (error) {
+        showTaskError(error);
+        submitButton.disabled = true;
+        return;
+      }
+    }
+
     let oldTask = null;
     if (editId) {
       submitButton.disabled = true;
@@ -1240,6 +1306,8 @@ document.addEventListener('DOMContentLoaded', function () {
           dueAtInput.min = oldTask.date || '';
         }
         document.getElementById('detail').value = oldTask.detail || '';
+        if (technicianSelect) technicianSelect.value = oldTask.technicianId || '';
+        if (assistantSelect) assistantSelect.value = oldTask.installationAssistantId || '';
         submitButton.disabled = false;
       }).catch(showTaskError);
     }
@@ -1269,6 +1337,11 @@ document.addEventListener('DOMContentLoaded', function () {
         dueAt: formData.get('dueAt'),
         owner: oldTask?.owner || oldTask?.assignee || '',
         installationAssistant: oldTask?.installationAssistant || '',
+        // ส่งข้อมูลมอบหมายเฉพาะเมื่อมีสิทธิ์ (Head Technician) เท่านั้น
+        ...(canAssign ? {
+          technicianId: technicianSelect ? technicianSelect.value : (oldTask?.technicianId || ''),
+          assistantId: assistantSelect ? assistantSelect.value : (oldTask?.installationAssistantId || '')
+        } : {}),
         priority: oldTask?.priority || 'medium',
         createdAt: oldTask?.createdAt || new Date().toISOString()
       };

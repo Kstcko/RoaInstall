@@ -4,7 +4,7 @@ import { randomUUID } from "node:crypto";
 import { NextResponse } from "next/server";
 import { getCurrentUser } from "@/lib/auth";
 import { getDatabase } from "@/lib/db";
-import { requirePermission } from "@/lib/permissions";
+import { canAssignSupervisor, requirePermission } from "@/lib/permissions";
 import { isIsoDate, readJsonObject } from "@/lib/request";
 import { writeAuditLog } from "@/lib/audit";
 import { validateCsrfToken } from "@/lib/csrf";
@@ -76,11 +76,13 @@ export async function GET(request: Request) {
       `SELECT j.id,j.job_number AS jobNumber,j.job_name AS jobName,
         j.supervisor_user_id AS supervisorId,j.assistant_user_id AS assistantId,
         s.display_name AS supervisor,a.display_name AS assistant,
+        c.display_name AS creator,
         j.job_created_date AS createdDate,j.delivery_date AS deliveryDate,j.status,j.deleted_at AS deletedAt,
         (j.deleted_at IS NOT NULL AND j.deleted_at<=DATE_SUB(UTC_TIMESTAMP(3),INTERVAL 30 DAY)) AS permanentDeleteAllowed,
         GREATEST(0,CEIL(TIMESTAMPDIFF(SECOND,UTC_TIMESTAMP(3),DATE_ADD(j.deleted_at,INTERVAL 30 DAY))/86400)) AS daysRemaining
-       FROM install_jobs j JOIN users s ON s.id=j.supervisor_user_id
+       FROM install_jobs j LEFT JOIN users s ON s.id=j.supervisor_user_id
        LEFT JOIN users a ON a.id=j.assistant_user_id
+       LEFT JOIN users c ON c.id=j.created_by_user_id
        WHERE ${conditions.join(" AND ")} ORDER BY ${sortColumn} ${direction},j.created_at DESC
        LIMIT ? OFFSET ?`,
       [...values, PAGE_SIZE, (page - 1) * PAGE_SIZE],
@@ -89,6 +91,29 @@ export async function GET(request: Request) {
     for (const row of statusRows as { status: (typeof statuses)[number]; total: number }[]) {
       statusCounts[row.status] = Number(row.total);
     }
+
+    // ดึงรายการอุปกรณ์ (items) ของงานเฉพาะหน้านี้มาแนบกับงานแต่ละรายการ
+    // เพื่อให้หน้าเว็บแสดง Serial Number, ชื่ออุปกรณ์ และแผนกได้จากข้อมูลจริง
+    const jobRows = jobs as Record<string, unknown>[];
+    const jobIds = jobRows.map((job) => String(job.id));
+    const itemsByJob = new Map<string, { itemName: unknown; serialNumber: unknown; department: unknown }[]>();
+    if (jobIds.length) {
+      const [itemRows] = await db.execute(
+        `SELECT job_id AS jobId, item_name AS itemName, serial_number AS serialNumber, department
+         FROM install_job_items WHERE job_id IN (${jobIds.map(() => "?").join(",")})
+         ORDER BY created_at, id`,
+        jobIds,
+      );
+      for (const item of itemRows as Record<string, unknown>[]) {
+        const key = String(item.jobId);
+        if (!itemsByJob.has(key)) itemsByJob.set(key, []);
+        itemsByJob.get(key)!.push({ itemName: item.itemName, serialNumber: item.serialNumber, department: item.department });
+      }
+    }
+    for (const job of jobRows) {
+      job.items = itemsByJob.get(String(job.id)) || [];
+    }
+
     return NextResponse.json({
       jobs,
       page,
@@ -107,7 +132,6 @@ export async function POST(request: Request) {
     const user = await getCurrentUser();
     if (!user) return NextResponse.json({ error: "กรุณาเข้าสู่ระบบ" }, { status: 401 });
     await requirePermission(user.id, "jobs.create");
-    await requirePermission(user.id, "jobs.assign_supervisor");
 
     const body = await readJsonObject(request);
     if (!body) return NextResponse.json({ error: "ข้อมูลไม่ถูกต้อง" }, { status: 400 });
@@ -118,14 +142,21 @@ export async function POST(request: Request) {
 
     const jobNumber = typeof body.jobNumber === "string" ? body.jobNumber.trim() : "";
     const jobName = typeof body.jobName === "string" ? body.jobName.trim() : null;
-    const supervisorId = typeof body.supervisorId === "string" ? body.supervisorId : "";
+    // supervisorId เว้นว่างได้ = ยังไม่มอบหมายหัวหน้าช่าง (มอบหมายทีหลัง)
+    const supervisorId = typeof body.supervisorId === "string" ? body.supervisorId.trim() : "";
     const assistantId = typeof body.assistantId === "string" && body.assistantId ? body.assistantId : null;
+    // เฉพาะ Head Technician เท่านั้นที่กำหนดหัวหน้าช่างได้
+    if (supervisorId && !canAssignSupervisor(user.role)) {
+      return NextResponse.json({ error: "เฉพาะหัวหน้าช่างเท่านั้นที่มอบหมายหัวหน้าช่างได้" }, { status: 403 });
+    }
+    // การกำหนดผู้ช่วยยังใช้สิทธิ์ jobs.assign_supervisor ตามนโยบายเดิม
+    if (assistantId) await requirePermission(user.id, "jobs.assign_supervisor");
     const createdDate = typeof body.createdDate === "string" ? body.createdDate : "";
     const deliveryDate = typeof body.deliveryDate === "string" ? body.deliveryDate : "";
     const idPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
     if (
       !jobNumber || jobNumber.length > 100 || (jobName !== null && jobName.length > 255) ||
-      !idPattern.test(supervisorId) || (assistantId && !idPattern.test(assistantId)) ||
+      (supervisorId !== "" && !idPattern.test(supervisorId)) || (assistantId && !idPattern.test(assistantId)) ||
       !isIsoDate(createdDate) || !isIsoDate(deliveryDate) || deliveryDate < createdDate
     ) {
       return NextResponse.json({ error: "กรุณาตรวจสอบข้อมูลและวันที่" }, { status: 400 });
@@ -148,12 +179,14 @@ export async function POST(request: Request) {
     if (new Set(serials).size !== serials.length) return NextResponse.json({ error: "Serial Number ซ้ำกันในงานเดียวกัน" }, { status: 400 });
 
     const db = getDatabase();
-    const [supervisors] = await db.execute(
-      "SELECT u.id FROM users u JOIN roles r ON r.id=u.role_id WHERE u.id=? AND u.is_active=1 AND r.is_active=1 AND r.code='head_technician'",
-      [supervisorId],
-    );
-    if (!Array.isArray(supervisors) || supervisors.length !== 1) {
-      return NextResponse.json({ error: "เลือกหัวหน้าช่างที่ใช้งานได้" }, { status: 400 });
+    if (supervisorId) {
+      const [supervisors] = await db.execute(
+        "SELECT u.id FROM users u JOIN roles r ON r.id=u.role_id WHERE u.id=? AND u.is_active=1 AND r.is_active=1 AND r.code='head_technician'",
+        [supervisorId],
+      );
+      if (!Array.isArray(supervisors) || supervisors.length !== 1) {
+        return NextResponse.json({ error: "เลือกหัวหน้าช่างที่ใช้งานได้" }, { status: 400 });
+      }
     }
     if (assistantId) {
       const [assistants] = await db.execute(
@@ -172,7 +205,7 @@ export async function POST(request: Request) {
       await connection.execute(
         `INSERT INTO install_jobs (id,job_number,job_name,supervisor_user_id,assistant_user_id,job_created_date,delivery_date,status,created_by_user_id,updated_by_user_id)
          VALUES (?,?,?,?,?,?,?,'waiting',?,?)`,
-        [id, jobNumber, jobName, supervisorId, assistantId, createdDate, deliveryDate, user.id, user.id],
+        [id, jobNumber, jobName, supervisorId || null, assistantId, createdDate, deliveryDate, user.id, user.id],
       );
       const itemAssigneeIds = [...new Set(validItems.map((item) => item.assignedUserId).filter((value): value is string => Boolean(value)))];
       if (itemAssigneeIds.length) {

@@ -35,7 +35,7 @@ export async function PATCH(request: Request, context: { params: Promise<{ jobId
     try {
       await connection.beginTransaction();
       const [rows] = await connection.execute("SELECT status,created_by_user_id AS createdBy,supervisor_user_id AS supervisorId,assistant_user_id AS assistantId,job_number AS jobNumber FROM install_jobs WHERE id=? AND deleted_at IS NULL FOR UPDATE", [jobId]);
-      const current = (rows as { status: string; createdBy: string; supervisorId: string; assistantId: string | null; jobNumber: string }[])[0];
+      const current = (rows as { status: string; createdBy: string; supervisorId: string | null; assistantId: string | null; jobNumber: string }[])[0];
       if (!current) { await connection.rollback(); return NextResponse.json({ error: "ไม่พบงาน" }, { status: 404 }); }
       const allowedTransition = current.status === next || (current.status === "waiting" && next === "progress") || (current.status === "progress" && next === "done");
       if (!allowedTransition) { await connection.rollback(); return NextResponse.json({ error: "ไม่อนุญาตให้ย้อนสถานะงาน" }, { status: 409 }); }

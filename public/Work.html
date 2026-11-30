@@ -39,6 +39,21 @@
 				<input id="department" name="department" type="text" autocomplete="name" readonly required>
 			</div>
 
+			<div class="work-row">
+				<div class="work-field">
+					<label for="technicianId">หัวหน้าช่าง</label>
+					<select id="technicianId" name="technicianId">
+						<option value="">กำลังโหลดรายชื่อ...</option>
+					</select>
+				</div>
+				<div class="work-field">
+					<label for="assistantId">ช่างช่วยเหลือ</label>
+					<select id="assistantId" name="assistantId">
+						<option value="">ไม่ระบุ</option>
+					</select>
+				</div>
+			</div>
+
 			<div class="work-field">
 				<label for="detail">รายละเอียดงาน</label>
 				<textarea id="detail" name="detail" placeholder="อธิบายรายละเอียดของงาน" required></textarea>

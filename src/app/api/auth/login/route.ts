@@ -20,7 +20,11 @@ export async function POST(request: Request) {
       return NextResponse.json({ error: "CSRF token ไม่ถูกต้องหรือขาดหายไป" }, { status: 403 });
     }
 
-    const identifier = typeof body.username === "string" ? body.username.trim() : "";
+    // รับได้ทั้ง username และ email เพราะหน้าเว็บส่ง email มาให้
+    // ถ้า username ว่างหรือไม่มี ให้ใช้ email แทน
+    const username = typeof body.username === "string" ? body.username.trim() : "";
+    const email = typeof body.email === "string" ? body.email.trim() : "";
+    const identifier = username || email;
     const password = typeof body.password === "string" ? body.password : "";
     if (!identifier || identifier.length > 254 || !password || password.length > 256) {
       return NextResponse.json({ error: "ข้อมูลไม่ถูกต้อง" }, { status: 400 });

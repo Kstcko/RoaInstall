@@ -157,10 +157,15 @@ const TaskStore = (() => {
     await request('delete', { id });
   }
 
-  // ขอให้ API เปลี่ยนสถานะของงาน
-  async function updateStatus(id, status) {
+  // ขอให้ API เปลี่ยนสถานะของงาน (ถ้าเป็นเสร็จแล้วต้องส่งชื่อผู้ใช้และรหัสผ่านมายืนยัน)
+  async function updateStatus(id, status, credentials = {}) {
     await initialize();
-    await request('updateStatus', { id, status });
+    await request('updateStatus', {
+      id,
+      status,
+      username: credentials.username,
+      password: credentials.password
+    });
   }
 
   // โหลดรายการแจ้งเตือนและจำนวนที่ยังไม่ได้อ่าน

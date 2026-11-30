@@ -81,7 +81,7 @@ document.addEventListener('DOMContentLoaded', () => {
       const result = await response.json();
 
       if (!response.ok) {
-        loginError.textContent = result.message || 'อีเมลหรือรหัสผ่านไม่ถูกต้อง';
+        loginError.textContent = result.message || result.error || 'อีเมลหรือรหัสผ่านไม่ถูกต้อง';
         loginError.classList.add('show');
         return;
       }
@@ -89,7 +89,21 @@ document.addEventListener('DOMContentLoaded', () => {
       AppAuth.setCurrentUser(result.user, formData.get('remember') === 'on');
       window.location.href = AppAuth.getLoginDestination();
     } catch (error) {
-      loginError.textContent = 'เชื่อมต่อระบบไม่ได้ กรุณาเปิดโปรเจกต์ผ่าน XAMPP';
+      // ดูสถานะที่ API ตอบกลับ แล้วแสดงข้อความให้ตรงกับปัญหาจริง
+      const status = error && error.status;
+      let message;
+      if (status === 401) {
+        message = 'อีเมลหรือรหัสผ่านไม่ถูกต้อง';
+      } else if (status === 403) {
+        message = (error.result && (error.result.message || error.result.error)) || 'ไม่มีสิทธิ์หรือหมดอายุ กรุณาเข้าสู่ระบบใหม่';
+      } else if (status === 429) {
+        message = 'ลองเข้าสู่ระบบบ่อยเกินไป กรุณารอ 15 นาที';
+      } else if (status === 500 || status === 503) {
+        message = 'ระบบฝั่งเซิร์ฟเวอร์หรือฐานข้อมูลมีปัญหา กรุณาลองใหม่';
+      } else {
+        message = 'ไม่สามารถเชื่อมต่อเซิร์ฟเวอร์ได้ กรุณาลองใหม่';
+      }
+      loginError.textContent = message;
       loginError.classList.add('show');
     } finally {
       submitButton.disabled = false;

@@ -56,3 +56,9 @@ export async function hasPermission(
 export async function requirePermission(userId: string, permission: PermissionCode): Promise<void> {
   if (!(await hasPermission(userId, permission))) throw new Error("FORBIDDEN");
 }
+
+// กติกาธุรกิจ: มีเพียง Head Technician เท่านั้นที่มอบหมาย/เปลี่ยนหัวหน้าช่างได้
+// (ไม่ใช้สิทธิ์ jobs.assign_supervisor อย่างเดียว เพราะบาง role เดิมก็มีสิทธิ์นี้)
+export function canAssignSupervisor(role: string): boolean {
+  return role === "head_technician";
+}

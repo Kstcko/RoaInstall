@@ -10,7 +10,17 @@ const scrypt = promisify(scryptCallback);
 const COOKIE_NAME = "roainstall_session";
 const SCRYPT_KEY_LENGTH = 64;
 
-export type AuthUser = { id: string; username: string; displayName: string; role: string };
+export type AuthUser = {
+  id: string;
+  username: string;
+  email: string;
+  displayName: string;
+  firstName: string;
+  lastName: string;
+  avatar: string | null;
+  avatarStyle: string | null;
+  role: string;
+};
 
 export async function hashPassword(password: string): Promise<string> {
   const salt = randomBytes(16).toString("hex");
@@ -51,8 +61,11 @@ export async function getCurrentUser(): Promise<AuthUser | null> {
 
   const hash = createHash("sha256").update(raw).digest("hex");
 
+  // ดึงข้อมูลผู้ใช้พร้อมชื่อ-นามสกุล รูปโปรไฟล์ และอีเมล
+  // เพื่อให้หน้าเว็บฝั่ง client ได้ข้อมูลครบถ้วนในครั้งเดียว
   const [rows] = await getDatabase().execute(
-    `SELECT u.id, u.username, u.display_name AS displayName, r.code AS role
+    `SELECT u.id, u.username, u.email, u.display_name AS displayName,
+      u.avatar, u.avatar_style AS avatarStyle, r.code AS role
      FROM auth_sessions s
      JOIN users u ON u.id=s.user_id
      JOIN roles r ON r.id=u.role_id
@@ -65,7 +78,25 @@ export async function getCurrentUser(): Promise<AuthUser | null> {
     [hash],
   );
 
-  return (rows as AuthUser[])[0] ?? null;
+  const row = (rows as Record<string, unknown>[])[0];
+  if (!row) return null;
+
+  // ฐานข้อมูลเก็บแค่ display_name (ไม่มีช่อง first/last แยก)
+  // จึงคงชื่อเต็มไว้ใน displayName และให้ firstName เป็นชื่อเต็ม, lastName ว่าง
+  // เพื่อไม่ให้หน้าเว็บแยกชื่อ-นามสกุลผิด ๆ จากรูปแบบเดิม
+  const displayName = String(row.displayName || "");
+
+  return {
+    id: String(row.id),
+    username: String(row.username),
+    email: String(row.email || ""),
+    displayName,
+    firstName: displayName,
+    lastName: "",
+    avatar: (row.avatar as string | null) ?? null,
+    avatarStyle: (row.avatarStyle as string | null) ?? "circle",
+    role: String(row.role),
+  };
 }
 
 

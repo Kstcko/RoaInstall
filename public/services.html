@@ -95,6 +95,17 @@
       <h2 id="statusDialogTitle">ยืนยันการเปลี่ยนสถานะ</h2>
       <p>ต้องการเปลี่ยนสถานะงานนี้ใช่หรือไม่</p>
       <p id="statusError" class="s-status-error" role="alert" aria-live="polite"></p>
+      <div id="statusReauthFields" class="s-status-reauth" hidden>
+        <p class="s-status-reauth-note">การเปลี่ยนเป็น "เสร็จแล้ว" ต้องยืนยันชื่อผู้ใช้และรหัสผ่าน</p>
+        <div class="work-field">
+          <label for="statusUsername">ชื่อผู้ใช้</label>
+          <input id="statusUsername" name="username" type="text" autocomplete="username">
+        </div>
+        <div class="work-field">
+          <label for="statusPassword">รหัสผ่าน</label>
+          <input id="statusPassword" name="password" type="password" autocomplete="current-password">
+        </div>
+      </div>
       <div class="s-status-actions">
         <button id="cancelStatus" class="btn light-button" type="button">ยกเลิก</button>
         <button class="btn btn-primary" type="submit">ยืนยัน</button>

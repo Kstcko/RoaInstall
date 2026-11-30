@@ -26,11 +26,13 @@ export async function POST(request: Request, context: Context) {
     if (process.env.NODE_ENV === "production" && baseUrl.protocol !== "https:") return NextResponse.json({ error: "ระบบส่งอีเมลยังตั้งค่าไม่ครบ" }, { status: 503 });
     const rateKey = getRateLimitKey(request, "staff-password-reset", `${actor.id}:${userId}`);
     if (await isRateLimited(rateKey)) return NextResponse.json({ error: "ส่งคำขอถี่เกินไป กรุณารอสักครู่" }, { status: 429, headers: { "Retry-After": "900" } });
-    await recordFailedAttempt(rateKey, 5);
 
     if (!(await validateCsrfToken(request))) {
       return NextResponse.json({ error: "CSRF token ไม่ถูกต้องหรือขาดหายไป" }, { status: 403 });
     }
+
+    // นับจำนวนครั้งหลัง CSRF ผ่านแล้วเท่านั้น เพื่อไม่ให้คำขอที่ไม่ถูกต้องมาเผาจำนวน
+    await recordFailedAttempt(rateKey, 5);
 
     const [rows] = await getDatabase().execute("SELECT email,display_name AS displayName FROM users WHERE id=? AND is_active=1", [userId]);
     const target = (rows as { email: string; displayName: string }[])[0];

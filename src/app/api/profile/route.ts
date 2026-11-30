@@ -5,6 +5,7 @@ import { getDatabase } from "@/lib/db";
 import { readJsonObject } from "@/lib/request";
 import { writeAuditLog } from "@/lib/audit";
 import { validateCsrfToken } from "@/lib/csrf";
+import { clearFailedAttempts, getRateLimitKey, isRateLimited, recordFailedAttempt } from "@/lib/rate-limit";
 
 async function updateProfile(request: Request) {
   try {
@@ -42,9 +43,19 @@ async function updateProfile(request: Request) {
         await connection.rollback();
         return NextResponse.json({ error: "ไม่พบบัญชีที่ใช้งาน" }, { status: 404 });
       }
-      if (passwordChange && !(await verifyPassword(currentPassword, account.passwordHash))) {
-        await connection.rollback();
-        return NextResponse.json({ error: "รหัสผ่านปัจจุบันไม่ถูกต้อง" }, { status: 401 });
+      if (passwordChange) {
+        // จำกัดจำนวนครั้งที่ทายรหัสผ่านปัจจุบัน เพื่อกันการทายซ้ำ ๆ
+        const rateKey = getRateLimitKey(request, "profile-password", actor.id);
+        if (await isRateLimited(rateKey)) {
+          await connection.rollback();
+          return NextResponse.json({ error: "ทายรหัสผ่านผิดหลายครั้ง กรุณารอ 15 นาทีแล้วลองใหม่" }, { status: 429, headers: { "Retry-After": "900" } });
+        }
+        if (!(await verifyPassword(currentPassword, account.passwordHash))) {
+          await recordFailedAttempt(rateKey, 5);
+          await connection.rollback();
+          return NextResponse.json({ error: "รหัสผ่านปัจจุบันไม่ถูกต้อง" }, { status: 401 });
+        }
+        await clearFailedAttempts(rateKey);
       }
       const updates = ["display_name=?"];
       const values = [displayName];
