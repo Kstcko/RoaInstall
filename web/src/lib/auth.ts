@@ -26,7 +26,9 @@ export async function verifyPassword(password: string, encoded: string): Promise
 export async function createSession(userId: string): Promise<void> {
   const raw = randomBytes(32).toString("base64url");
   const tokenHash = createHash("sha256").update(raw).digest("hex");
-  const hours = Math.min(168, Math.max(1, Number(process.env.SESSION_TTL_HOURS || 24)));
+  const configuredHours = Number(process.env.SESSION_TTL_HOURS || 24);
+  if (!Number.isFinite(configuredHours)) throw new Error("SESSION_TTL_HOURS_INVALID");
+  const hours = Math.min(168, Math.max(1, Math.floor(configuredHours)));
   await getDatabase().execute(
     "INSERT INTO auth_sessions (id,user_id,token_hash,expires_at) VALUES (?,?,?,DATE_ADD(UTC_TIMESTAMP(3), INTERVAL ? HOUR))",
     [randomUUID(), userId, tokenHash, hours],
@@ -40,18 +42,30 @@ export async function createSession(userId: string): Promise<void> {
   });
 }
 
+
 export async function getCurrentUser(): Promise<AuthUser | null> {
   const raw = (await cookies()).get(COOKIE_NAME)?.value;
   if (!raw) return null;
+
   const hash = createHash("sha256").update(raw).digest("hex");
+
   const [rows] = await getDatabase().execute(
     `SELECT u.id, u.username, u.display_name AS displayName, r.code AS role
-     FROM auth_sessions s JOIN users u ON u.id=s.user_id JOIN roles r ON r.id=u.role_id
-     WHERE s.token_hash=? AND s.revoked_at IS NULL AND s.expires_at>UTC_TIMESTAMP(3) AND u.is_active=1 LIMIT 1`,
+     FROM auth_sessions s
+     JOIN users u ON u.id=s.user_id
+     JOIN roles r ON r.id=u.role_id
+     WHERE s.token_hash=?
+       AND s.revoked_at IS NULL
+       AND s.expires_at>UTC_TIMESTAMP(3)
+       AND u.is_active=1
+       AND r.is_active=1
+     LIMIT 1`,
     [hash],
   );
+
   return (rows as AuthUser[])[0] ?? null;
 }
+
 
 export async function destroySession(): Promise<void> {
   const cookieStore = await cookies();

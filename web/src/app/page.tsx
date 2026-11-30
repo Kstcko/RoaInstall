@@ -1,6 +1,7 @@
 ﻿import type { Metadata } from "next";
 import Link from "next/link";
 import HomeNavbar from "./HomeNavbar";
+import HomeDashboard from "./HomeDashboard";
 
 export const metadata: Metadata = {
   title: "หน้าแรก | Rayong OA and Service",
@@ -29,7 +30,7 @@ export default function Home() {
               </p>
 
               <div className="i-actions">
-                <Link href="/install/new" className="btn btn-primary i-big">
+                <Link href="/login" className="btn btn-primary i-big">
                   แจ้งซ่อม / เพิ่มงาน <i className="bi bi-arrow-right" />
                 </Link>
 
@@ -68,14 +69,14 @@ export default function Home() {
                   <div className="i-stats">
                     <div className="i-stat">
                       <i className="bi bi-clipboard-check" />
-                      <strong>24/7</strong>
-                      <small>รับแจ้งงาน</small>
+                      <strong>งาน</strong>
+                      <small>จัดการงานติดตั้ง</small>
                     </div>
 
                     <div className="i-stat i-user">
                       <i className="bi bi-bar-chart-line" />
-                      <strong>100%</strong>
-                      <small>ตรวจสอบได้</small>
+                      <strong>สถานะ</strong>
+                      <small>ติดตามความคืบหน้า</small>
                     </div>
                   </div>
 
@@ -86,6 +87,7 @@ export default function Home() {
           </div>
         </div>
       </header>
+      <HomeDashboard />
     </>
   );
 }

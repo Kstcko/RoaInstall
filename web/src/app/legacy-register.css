@@ -11,7 +11,7 @@
     justify-content: center;
     align-items: center;
     background: #f5f7fb;
-    font-family: 'Inter', sans-serif;
+    font-family: var(--font-geist-sans), Tahoma, sans-serif;
 }
 
 .a-box {
@@ -30,7 +30,7 @@
 
 .a-box h1 {
     margin-bottom: 0.5rem;
-    font-family: 'Sora', sans-serif;
+    font-family: var(--font-geist-sans), sans-serif;
     font-weight: 700;
 }
 
@@ -57,7 +57,7 @@
     border: 1px solid #cbd5e1;
     border-radius: 10px;
     outline: none;
-    font-family: 'Inter', sans-serif;
+    font-family: var(--font-geist-sans), Tahoma, sans-serif;
     transition: border-color 0.2s, box-shadow 0.2s;
     box-sizing: border-box;
 }
@@ -83,7 +83,7 @@
 
 .a-brand {
     margin-bottom: 0.75rem;
-    font-family: 'Sora', sans-serif;
+    font-family: var(--font-geist-sans), sans-serif;
     font-size: 1.25rem;
     font-weight: 800;
 }

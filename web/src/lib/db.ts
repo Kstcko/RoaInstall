@@ -22,6 +22,7 @@ export function getDatabase(): Pool {
       connectionLimit: 10,
       enableKeepAlive: true,
       timezone: "Z",
+      dateStrings: true,
       ssl: { rejectUnauthorized: true },
     });
   }

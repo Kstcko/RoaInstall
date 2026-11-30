@@ -1,0 +1,93 @@
+import { createHash, randomBytes } from "node:crypto";
+import { NextResponse } from "next/server";
+import { getDatabase } from "@/lib/db";
+import { sendPasswordResetEmail } from "@/lib/email";
+import { getRateLimitKey, isRateLimited, recordFailedAttempt } from "@/lib/rate-limit";
+import { readJsonObject } from "@/lib/request";
+
+const GENERIC_RESPONSE = { message: "หากอีเมลนี้มีบัญชีอยู่ ระบบจะส่งลิงก์ตั้งรหัสผ่านให้" };
+
+export async function POST(request: Request) {
+  let stage = "parse_request";
+  try {
+    const body = await readJsonObject(request);
+    const email = typeof body?.email === "string" ? body.email.trim().toLowerCase() : "";
+    if (!email || email.length > 254 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+      return NextResponse.json({ error: "กรุณากรอกอีเมลให้ถูกต้อง" }, { status: 400 });
+    }
+    if (process.env.NODE_ENV === "production" && (!process.env.AUTH_SECRET || process.env.AUTH_SECRET.length < 32)) {
+      throw new Error("AUTH_SECRET_NOT_CONFIGURED");
+    }
+
+    const base = process.env.APP_BASE_URL;
+    const apiKey = process.env.RESEND_API_KEY;
+    const from = process.env.RESEND_FROM_EMAIL;
+    if (!base || !apiKey || !from) throw new Error("PASSWORD_RESET_EMAIL_NOT_CONFIGURED");
+    const baseUrl = new URL(base);
+    if (process.env.NODE_ENV === "production" && baseUrl.protocol !== "https:") {
+      throw new Error("APP_BASE_URL_MUST_USE_HTTPS");
+    }
+
+    const key = getRateLimitKey(request, "password-reset-request", email);
+    if (await isRateLimited(key)) {
+      return NextResponse.json({ error: "ส่งคำขอถี่เกินไป กรุณารอสักครู่" }, { status: 429, headers: { "Retry-After": "900" } });
+    }
+    await recordFailedAttempt(key, 3);
+
+    stage = "find_account";
+    const db = getDatabase();
+    if (Math.random() < 0.01) {
+      await db.execute(
+        "DELETE FROM password_reset_tokens WHERE expires_at < UTC_TIMESTAMP(3) OR consumed_at IS NOT NULL",
+      );
+    }
+    const [rows] = await db.execute(
+      "SELECT id,email,display_name AS displayName FROM users WHERE email=? AND is_active=1 LIMIT 1",
+      [email],
+    );
+    const account = (rows as { id: string; email: string; displayName: string }[])[0];
+    if (!account) return NextResponse.json(GENERIC_RESPONSE, { status: 202 });
+
+    stage = "create_token";
+    const token = randomBytes(32).toString("base64url");
+    const tokenHash = createHash("sha256").update(token).digest("hex");
+    const connection = await db.getConnection();
+    try {
+      await connection.beginTransaction();
+      const [activeRows] = await connection.execute(
+        "SELECT id FROM users WHERE id=? AND is_active=1 FOR UPDATE",
+        [account.id],
+      );
+      if (!(activeRows as { id: string }[]).length) {
+        await connection.rollback();
+        return NextResponse.json(GENERIC_RESPONSE, { status: 202 });
+      }
+      await connection.execute("DELETE FROM password_reset_tokens WHERE user_id=?", [account.id]);
+      await connection.execute(
+        "INSERT INTO password_reset_tokens (token_hash,user_id,expires_at) VALUES (?,?,DATE_ADD(UTC_TIMESTAMP(3),INTERVAL 30 MINUTE))",
+        [tokenHash, account.id],
+      );
+      await connection.commit();
+    } catch (error) {
+      await connection.rollback();
+      throw error;
+    } finally {
+      connection.release();
+    }
+    const resetUrl = new URL("/reset-password", baseUrl);
+    resetUrl.searchParams.set("token", token);
+
+    stage = "send_email";
+    try {
+      await sendPasswordResetEmail(account.email, account.displayName, resetUrl.toString());
+    } catch (error) {
+      await db.execute("DELETE FROM password_reset_tokens WHERE token_hash=?", [tokenHash]);
+      throw error;
+    }
+    return NextResponse.json(GENERIC_RESPONSE, { status: 202 });
+  } catch (error) {
+    const e = error as { name?: string; code?: string };
+    console.error("[PASSWORD_RESET_REQUEST_FAILED]", { stage, name: e?.name ?? "UnknownError", code: e?.code ?? "UNKNOWN" });
+    return NextResponse.json({ error: "ไม่สามารถส่งคำขอตั้งรหัสผ่านได้ในขณะนี้" }, { status: 503 });
+  }
+}

@@ -93,6 +93,14 @@ CREATE TABLE auth_sessions (
   KEY idx_sessions_expiry (expires_at)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
 
+CREATE TABLE login_attempts (
+  key_hash CHAR(64) NOT NULL PRIMARY KEY,
+  attempts SMALLINT UNSIGNED NOT NULL DEFAULT 0,
+  window_started_at DATETIME(3) NOT NULL,
+  locked_until DATETIME(3) NULL,
+  KEY idx_login_attempts_window (window_started_at)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
+
 -- Seed reference data and the explicitly approved grants. Head Technician has no grants.
 INSERT INTO roles (id, code, name) VALUES
   ('00000000-0000-4000-8000-000000000001','admin','ผู้ดูแลระบบ'),

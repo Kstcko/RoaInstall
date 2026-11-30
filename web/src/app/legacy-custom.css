@@ -23,8 +23,8 @@
   --n-gradient-dark: linear-gradient(135deg, #062b6f 0%, #0b4ba8 100%);
 
   /* Typography */
-  --n-font-display: 'Sora', sans-serif;
-  --n-font-body: 'Inter', sans-serif;
+  --n-font-display: var(--font-geist-sans), sans-serif;
+  --n-font-body: var(--font-geist-sans), Tahoma, sans-serif;
 
   /* Spacing rhythm (8px base) */
   --n-space-xs: 0.5rem;

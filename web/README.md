@@ -1,36 +1,22 @@
-This is a [Next.js](https://nextjs.org) project bootstrapped with [`create-next-app`](https://nextjs.org/docs/app/api-reference/cli/create-next-app).
+# RoaInstall Web
 
-## Getting Started
+Next.js application for installation job management. The PHP application in the repository root is a separate application.
 
-First, run the development server:
+## Local development
 
-```bash
-npm run dev
-# or
-yarn dev
-# or
-pnpm dev
-# or
-bun dev
-```
+1. Install dependencies with `npm ci`.
+2. Copy `.env.example` to `.env.local` and set `DATABASE_URL`, `AUTH_SECRET`, `APP_BASE_URL`, `RESEND_API_KEY`, and a verified `RESEND_FROM_EMAIL`.
+3. Back up and inspect the target database schema, then apply the reviewed migrations in order. A new database uses `migrations/001_initial_schema.sql`; an existing database may need `002_login_attempts.sql`, `003_password_reset_tokens.sql`, `004_install_role_grants.sql`, `005_install_job_items.sql`, `006_updates_and_notifications.sql`, `007_audit_logs.sql`, and `008_install_reports.sql`. Migrations 004–008 add install-role grants, job equipment rows, announcements, notifications, audit logs, and install report records. Do not apply them to production until the target TiDB version/schema and rollback plan are reviewed.
+4. Create the first administrator with `npm run admin:create`.
+5. Start the app with `npm run dev`.
 
-Open [http://localhost:3000](http://localhost:3000) with your browser to see the result.
+`AUTH_SECRET` must contain at least 32 characters in production. Login throttling is shared through the database and uses the `x-real-ip` header supplied by the trusted reverse proxy. Configure the proxy to overwrite that header; do not accept a client supplied value in production.
 
-You can start editing the page by modifying `app/page.tsx`. The page auto-updates as you edit the file.
+Password reset sends a single-use link through Resend. Verify the sender domain with Resend before using a production sender address. Reset tokens are stored only as hashes, expire after 30 minutes, and are invalidated after use or when another link is requested.
 
-This project uses [`next/font`](https://nextjs.org/docs/app/building-your-application/optimizing/fonts) to automatically optimize and load [Geist](https://vercel.com/font), a new font family for Vercel.
+## Checks
 
-## Learn More
+- `npm run lint`
+- `npm run build`
 
-To learn more about Next.js, take a look at the following resources:
-
-- [Next.js Documentation](https://nextjs.org/docs) - learn about Next.js features and API.
-- [Learn Next.js](https://nextjs.org/learn) - an interactive Next.js tutorial.
-
-You can check out [the Next.js GitHub repository](https://github.com/vercel/next.js) - your feedback and contributions are welcome!
-
-## Deploy on Vercel
-
-The easiest way to deploy your Next.js app is to use the [Vercel Platform](https://vercel.com/new?utm_medium=default-template&filter=next.js&utm_source=create-next-app&utm_campaign=create-next-app-readme) from the creators of Next.js.
-
-Check out our [Next.js deployment documentation](https://nextjs.org/docs/app/building-your-application/deploying) for more details.
+Database migrations are intentionally manual. The application code now expects tables from migrations 005–008 for equipment, site announcements, notifications, audit logging, and install reports. Review and apply them to the intended TiDB database before deploying code that depends on those features.

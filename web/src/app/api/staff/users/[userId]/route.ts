@@ -1,0 +1,114 @@
+import { NextResponse } from "next/server";
+import { getCurrentUser } from "@/lib/auth";
+import { getDatabase } from "@/lib/db";
+import { requirePermission } from "@/lib/permissions";
+import { readJsonObject } from "@/lib/request";
+import { writeAuditLog } from "@/lib/audit";
+
+type RouteContext = { params: Promise<{ userId: string }> };
+
+export async function PATCH(request: Request, context: RouteContext) {
+  try {
+    const actor = await getCurrentUser();
+    if (!actor) return NextResponse.json({ error: "กรุณาเข้าสู่ระบบ" }, { status: 401 });
+    await requirePermission(actor.id, "users.manage");
+    const { userId } = await context.params;
+    if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(userId)) {
+      return NextResponse.json({ error: "รหัสบัญชีไม่ถูกต้อง" }, { status: 400 });
+    }
+    const body = await readJsonObject(request);
+    if (!body || (body.active !== undefined && typeof body.active !== "boolean") || (body.role !== undefined && typeof body.role !== "string") || (body.displayName !== undefined && typeof body.displayName !== "string") || (body.email !== undefined && typeof body.email !== "string")) {
+      return NextResponse.json({ error: "ข้อมูลไม่ถูกต้อง" }, { status: 400 });
+    }
+    const active = body.active as boolean | undefined;
+    const roleCode = body.role as string | undefined;
+    const displayName = body.displayName === undefined ? undefined : (body.displayName as string).trim();
+    const email = body.email === undefined ? undefined : (body.email as string).trim().toLowerCase();
+    if (displayName !== undefined && (!displayName || displayName.length > 160)) return NextResponse.json({ error: "ชื่อที่แสดงไม่ถูกต้อง" }, { status: 400 });
+    if (email !== undefined && (email.length > 254 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email))) return NextResponse.json({ error: "อีเมลไม่ถูกต้อง" }, { status: 400 });
+    if (active === undefined && roleCode === undefined && displayName === undefined && email === undefined) {
+      return NextResponse.json({ error: "ไม่มีข้อมูลที่ต้องการเปลี่ยน" }, { status: 400 });
+    }
+    if (userId === actor.id && (active === false || roleCode !== undefined)) {
+      return NextResponse.json({ error: "ไม่สามารถปิดหรือเปลี่ยนบทบาทบัญชีที่กำลังใช้งานได้" }, { status: 409 });
+    }
+
+    const db = getDatabase();
+    const connection = await db.getConnection();
+    try {
+      await connection.beginTransaction();
+      const [accountRows] = await connection.execute(
+        `SELECT u.role_id AS roleId,u.is_active AS active,r.code AS role
+         FROM users u JOIN roles r ON r.id=u.role_id WHERE u.id=? FOR UPDATE`,
+        [userId],
+      );
+      const account = (accountRows as { roleId: string; active: number; role: string }[])[0];
+      if (!account) {
+        await connection.rollback();
+        return NextResponse.json({ error: "ไม่พบบัญชีผู้ใช้" }, { status: 404 });
+      }
+
+      let nextRoleId = account.roleId;
+      if (roleCode !== undefined) {
+        const [roleRows] = await connection.execute("SELECT id FROM roles WHERE code=? AND is_active=1 LIMIT 1", [roleCode]);
+        const role = (roleRows as { id: string }[])[0];
+        if (!role) {
+          await connection.rollback();
+          return NextResponse.json({ error: "ไม่พบบทบาทที่ใช้งานได้" }, { status: 400 });
+        }
+        nextRoleId = role.id;
+      }
+
+      const demotingAdmin = account.role === "admin" && account.active === 1 &&
+        (active === false || nextRoleId !== account.roleId);
+      if (demotingAdmin) {
+        await connection.execute("SELECT id FROM roles WHERE code='admin' FOR UPDATE");
+        const [adminRows] = await connection.execute(
+          "SELECT COUNT(*) AS total FROM users u JOIN roles r ON r.id=u.role_id WHERE u.is_active=1 AND r.is_active=1 AND r.code='admin'",
+        );
+        if (Number((adminRows as { total: number }[])[0]?.total ?? 0) <= 1) {
+          await connection.rollback();
+          return NextResponse.json({ error: "ต้องมีผู้ดูแลระบบที่ใช้งานได้อย่างน้อยหนึ่งบัญชี" }, { status: 409 });
+        }
+      }
+
+      const assignments: string[] = [];
+      const values: (string | number | boolean)[] = [];
+      if (roleCode !== undefined) {
+        assignments.push("role_id=?");
+        values.push(nextRoleId);
+      }
+      if (active !== undefined) {
+        assignments.push("is_active=?");
+        values.push(active);
+      }
+      if (displayName !== undefined) {
+        assignments.push("display_name=?");
+        values.push(displayName);
+      }
+      if (email !== undefined) {
+        assignments.push("email=?");
+        values.push(email);
+      }
+      values.push(userId);
+      await connection.execute(`UPDATE users SET ${assignments.join(",")} WHERE id=?`, values);
+      if (active === false || roleCode !== undefined) {
+        await connection.execute("UPDATE auth_sessions SET revoked_at=UTC_TIMESTAMP(3) WHERE user_id=? AND revoked_at IS NULL", [userId]);
+      }
+      await writeAuditLog(connection, actor.id, "user.updated", "user", userId, { changedFields: Object.keys(body).sort().join(",") });
+      await connection.commit();
+      return NextResponse.json({ ok: true });
+    } catch (error) {
+      await connection.rollback();
+      throw error;
+    } finally {
+      connection.release();
+    }
+  } catch (error) {
+    if (error && typeof error === "object" && "code" in error && error.code === "ER_DUP_ENTRY") {
+      return NextResponse.json({ error: "อีเมลนี้ถูกใช้งานแล้ว" }, { status: 409 });
+    }
+    const status = error instanceof Error && error.message === "FORBIDDEN" ? 403 : 503;
+    return NextResponse.json({ error: status === 403 ? "ไม่มีสิทธิ์จัดการบัญชี" : "ไม่สามารถปรับปรุงบัญชีได้" }, { status });
+  }
+}

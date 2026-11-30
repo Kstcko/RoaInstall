@@ -2,10 +2,16 @@
 
 import { useEffect, useState } from "react";
 import Link from "next/link";
+import Image from "next/image";
+import { useRouter } from "next/navigation";
+import NotificationBell from "./NotificationBell";
 
 export default function HomeNavbar() {
   const [menuOpen, setMenuOpen] = useState(false);
   const [scrolled, setScrolled] = useState(false);
+  const [signedIn, setSignedIn] = useState(false);
+  const [loggingOut, setLoggingOut] = useState(false);
+  const router = useRouter();
 
   useEffect(() => {
     const handleScroll = () => setScrolled(window.scrollY > 30);
@@ -15,6 +21,36 @@ export default function HomeNavbar() {
 
     return () => window.removeEventListener("scroll", handleScroll);
   }, []);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    async function loadSession() {
+      try {
+        const response = await fetch("/api/auth/session", { cache: "no-store", signal: controller.signal });
+        const data = await response.json();
+        if (!controller.signal.aborted) setSignedIn(Boolean(data.user));
+      } catch {
+        if (!controller.signal.aborted) setSignedIn(false);
+      }
+    }
+    void loadSession();
+    return () => controller.abort();
+  }, []);
+
+  async function logout() {
+    setLoggingOut(true);
+    try {
+      const response = await fetch("/api/auth/logout", { method: "POST" });
+      if (!response.ok) throw new Error("Logout failed");
+      setSignedIn(false);
+      closeMenu();
+      router.refresh();
+    } catch {
+      router.refresh();
+    } finally {
+      setLoggingOut(false);
+    }
+  }
 
   const closeMenu = () => setMenuOpen(false);
 
@@ -27,9 +63,12 @@ export default function HomeNavbar() {
           aria-label="Rayong OA and Service หน้าหลัก"
           onClick={closeMenu}
         >
-          <img
+          <Image
             src="https://www.rayong-oa.com/logo/Logo-ROA_old.png"
             alt="Rayong OA and Service"
+            width={360}
+            height={96}
+            priority
           />
         </Link>
 
@@ -62,14 +101,15 @@ export default function HomeNavbar() {
               </Link>
             </li>
             <li className="nav-item">
+              <NotificationBell />
+            </li>
+            <li className="nav-item">
               <Link className="nav-link" href="/profile" onClick={closeMenu}>
                 โปรไฟล์
               </Link>
             </li>
             <li className="nav-item">
-              <Link className="nav-link" href="/login" onClick={closeMenu}>
-                ลงชื่อเข้าใช้
-              </Link>
+              {signedIn ? <button className="nav-link border-0 bg-transparent" type="button" onClick={() => void logout()} disabled={loggingOut}>{loggingOut ? "กำลังออกจากระบบ…" : "ออกจากระบบ"}</button> : <Link className="nav-link" href="/login" onClick={closeMenu}>ลงชื่อเข้าใช้</Link>}
             </li>
           </ul>
         </div>

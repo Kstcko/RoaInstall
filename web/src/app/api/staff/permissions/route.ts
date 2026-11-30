@@ -1,0 +1,80 @@
+import { NextResponse } from "next/server";
+import { getCurrentUser } from "@/lib/auth";
+import { getDatabase } from "@/lib/db";
+import { readJsonObject } from "@/lib/request";
+import { writeAuditLog } from "@/lib/audit";
+
+async function requireAdmin() {
+  const user = await getCurrentUser();
+  if (!user) return { response: NextResponse.json({ error: "กรุณาเข้าสู่ระบบ" }, { status: 401 }) };
+  if (user.role !== "admin") return { response: NextResponse.json({ error: "เฉพาะผู้ดูแลระบบเท่านั้นที่จัดการสิทธิ์ได้" }, { status: 403 }) };
+  return { user };
+}
+
+export async function GET() {
+  try {
+    const auth = await requireAdmin();
+    if (auth.response) return auth.response;
+    const db = getDatabase();
+    const [[roles], [permissions], [rows]] = await Promise.all([
+      db.execute("SELECT code,name FROM roles WHERE is_active=1 ORDER BY name"),
+      db.execute("SELECT code,name FROM permissions ORDER BY code"),
+      db.execute("SELECT r.code AS roleCode,p.code AS permissionCode,rp.allowed FROM role_permissions rp JOIN roles r ON r.id=rp.role_id JOIN permissions p ON p.id=rp.permission_id WHERE r.is_active=1"),
+    ]);
+    return NextResponse.json({ roles, permissions, grants: rows });
+  } catch {
+    return NextResponse.json({ error: "โหลด Permission Matrix ไม่สำเร็จ" }, { status: 503 });
+  }
+}
+
+export async function PATCH(request: Request) {
+  try {
+    const auth = await requireAdmin();
+    if (auth.response) return auth.response;
+    const body = await readJsonObject(request);
+    if (!body || typeof body.roleCode !== "string" || !Array.isArray(body.permissions) || !body.permissions.every((item) => typeof item === "string")) {
+      return NextResponse.json({ error: "ข้อมูล Permission ไม่ถูกต้อง" }, { status: 400 });
+    }
+    if (body.roleCode === "admin") return NextResponse.json({ error: "ไม่อนุญาตให้แก้สิทธิ์ Admin เพื่อป้องกันการล็อกตัวเองออกจากระบบ" }, { status: 409 });
+
+    const db = getDatabase();
+    const connection = await db.getConnection();
+    try {
+      await connection.beginTransaction();
+      const [roleRows] = await connection.execute("SELECT id FROM roles WHERE code=? AND is_active=1 FOR UPDATE", [body.roleCode]);
+      const role = (roleRows as { id: string }[])[0];
+      if (!role) {
+        await connection.rollback();
+        return NextResponse.json({ error: "ไม่พบบทบาทที่ใช้งาน" }, { status: 404 });
+      }
+      const [permissionRows] = await connection.execute("SELECT id,code FROM permissions ORDER BY code");
+      const available = permissionRows as { id: string; code: string }[];
+      const allowedCodes = new Set(body.permissions as string[]);
+      if (allowedCodes.size !== (body.permissions as string[]).length || [...allowedCodes].some((code) => !available.some((permission) => permission.code === code))) {
+        await connection.rollback();
+        return NextResponse.json({ error: "พบ Permission ที่ไม่มีอยู่หรือมีข้อมูลซ้ำ" }, { status: 400 });
+      }
+    if (body.roleCode === "head_technician" && (!allowedCodes.has("jobs.view") || !allowedCodes.has("jobs.assign_supervisor"))) {
+      await connection.rollback();
+      return NextResponse.json({ error: "หัวหน้าช่างต้องมีสิทธิ์ดูงานและมอบหมายผู้รับผิดชอบตาม workflow" }, { status: 409 });
+    }
+      for (const permission of available) {
+        await connection.execute(
+          `INSERT INTO role_permissions (role_id,permission_id,allowed) VALUES (?,?,?)
+           ON DUPLICATE KEY UPDATE allowed=VALUES(allowed)`,
+          [role.id, permission.id, allowedCodes.has(permission.code)],
+        );
+      }
+      await writeAuditLog(connection, auth.user.id, "role.permissions_updated", "role", role.id, { roleCode: body.roleCode, grantedCount: allowedCodes.size });
+      await connection.commit();
+      return NextResponse.json({ ok: true });
+    } catch (error) {
+      await connection.rollback();
+      throw error;
+    } finally {
+      connection.release();
+    }
+  } catch {
+    return NextResponse.json({ error: "บันทึกสิทธิ์ไม่สำเร็จ" }, { status: 503 });
+  }
+}
