@@ -85,7 +85,7 @@ export async function GET(request: Request) {
        LEFT JOIN users c ON c.id=j.created_by_user_id
        WHERE ${conditions.join(" AND ")} ORDER BY ${sortColumn} ${direction},j.created_at DESC,j.id ASC
        LIMIT ? OFFSET ?`,
-      [...values, PAGE_SIZE, (page - 1) * PAGE_SIZE],
+      [...values, String(PAGE_SIZE), String((page - 1) * PAGE_SIZE)],
     );
     const statusCounts = Object.fromEntries(statuses.map((item) => [item, 0])) as Record<(typeof statuses)[number], number>;
     for (const row of statusRows as { status: (typeof statuses)[number]; total: number }[]) {
