@@ -72,6 +72,7 @@ export async function GET(request: Request) {
     const total = Number((countRows as { total: number }[])[0]?.total ?? 0);
     const totalPages = Math.max(1, Math.ceil(total / PAGE_SIZE));
     const page = Math.min(requestedPage, totalPages);
+    const offset = (page - 1) * PAGE_SIZE;
     const [jobs] = await db.execute(
       `SELECT j.id,j.job_number AS jobNumber,j.job_name AS jobName,
         j.supervisor_user_id AS supervisorId,j.assistant_user_id AS assistantId,
@@ -84,8 +85,8 @@ export async function GET(request: Request) {
        LEFT JOIN users a ON a.id=j.assistant_user_id
        LEFT JOIN users c ON c.id=j.created_by_user_id
        WHERE ${conditions.join(" AND ")} ORDER BY ${sortColumn} ${direction},j.created_at DESC,j.id ASC
-       LIMIT ? OFFSET ?`,
-      [...values, String(PAGE_SIZE), String((page - 1) * PAGE_SIZE)],
+       LIMIT ${PAGE_SIZE} OFFSET ${offset}`,
+       values,
     );
     const statusCounts = Object.fromEntries(statuses.map((item) => [item, 0])) as Record<(typeof statuses)[number], number>;
     for (const row of statusRows as { status: (typeof statuses)[number]; total: number }[]) {
