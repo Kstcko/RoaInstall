@@ -1378,7 +1378,7 @@ document.addEventListener('DOMContentLoaded', async function () {
         } else {
           await TaskStore.create(task);
         }
-        window.location.href = 'services.html';
+        window.location.href = '/install';
       } catch (error) {
         showTaskError(error);
         submitButton.disabled = false;
