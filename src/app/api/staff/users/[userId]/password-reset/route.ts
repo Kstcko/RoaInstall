@@ -5,7 +5,7 @@ import { getCurrentUser } from "@/lib/auth";
 import { getDatabase } from "@/lib/db";
 import { sendPasswordResetEmail } from "@/lib/email";
 import { requirePermission } from "@/lib/permissions";
-import { getRateLimitKey, isRateLimited, recordFailedAttempt } from "@/lib/rate-limit";
+import { consumeRateLimitAttempt, getRateLimitKey } from "@/lib/rate-limit";
 import { writeAuditLog } from "@/lib/audit";
 import { validateCsrfToken } from "@/lib/csrf";
 
@@ -17,6 +17,7 @@ export async function POST(request: Request, context: Context) {
   try {
     const actor = await getCurrentUser();
     if (!actor) return NextResponse.json({ error: "กรุณาเข้าสู่ระบบ" }, { status: 401 });
+    if (actor.role !== "admin") return NextResponse.json({ error: "เฉพาะผู้ดูแลระบบเท่านั้นที่จัดการบัญชีได้" }, { status: 403 });
     await requirePermission(actor.id, "users.manage");
     const { userId } = await context.params;
     if (!uuidPattern.test(userId) || userId === actor.id) return NextResponse.json({ error: "บัญชีเป้าหมายไม่ถูกต้อง" }, { status: 400 });
@@ -24,15 +25,14 @@ export async function POST(request: Request, context: Context) {
     if (!base) return NextResponse.json({ error: "ระบบส่งอีเมลยังตั้งค่าไม่ครบ" }, { status: 503 });
     const baseUrl = new URL(base);
     if (process.env.NODE_ENV === "production" && baseUrl.protocol !== "https:") return NextResponse.json({ error: "ระบบส่งอีเมลยังตั้งค่าไม่ครบ" }, { status: 503 });
-    const rateKey = getRateLimitKey(request, "staff-password-reset", `${actor.id}:${userId}`);
-    if (await isRateLimited(rateKey)) return NextResponse.json({ error: "ส่งคำขอถี่เกินไป กรุณารอสักครู่" }, { status: 429, headers: { "Retry-After": "900" } });
-
     if (!(await validateCsrfToken(request))) {
       return NextResponse.json({ error: "CSRF token ไม่ถูกต้องหรือขาดหายไป" }, { status: 403 });
     }
 
-    // นับจำนวนครั้งหลัง CSRF ผ่านแล้วเท่านั้น เพื่อไม่ให้คำขอที่ไม่ถูกต้องมาเผาจำนวน
-    await recordFailedAttempt(rateKey, 5);
+    const rateKey = getRateLimitKey("staff-password-reset", `${actor.id}:${userId}`);
+    if (!(await consumeRateLimitAttempt(rateKey, 5))) {
+      return NextResponse.json({ error: "ส่งคำขอถี่เกินไป กรุณารอสักครู่" }, { status: 429, headers: { "Retry-After": "900" } });
+    }
 
     const [rows] = await getDatabase().execute("SELECT email,display_name AS displayName FROM users WHERE id=? AND is_active=1", [userId]);
     const target = (rows as { email: string; displayName: string }[])[0];

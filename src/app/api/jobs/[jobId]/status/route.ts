@@ -8,6 +8,33 @@ import { readJsonObject } from "@/lib/request";
 import { writeAuditLog } from "@/lib/audit";
 import { validateCsrfToken } from "@/lib/csrf";
 
+const uuidPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+
+export async function GET(_request: Request, context: { params: Promise<{ jobId: string }> }) {
+  try {
+    const user = await getCurrentUser();
+    if (!user) return NextResponse.json({ error: "กรุณาเข้าสู่ระบบ" }, { status: 401 });
+    await requirePermission(user.id, "jobs.view");
+    const { jobId } = await context.params;
+    if (!uuidPattern.test(jobId)) return NextResponse.json({ error: "รหัสงานไม่ถูกต้อง" }, { status: 400 });
+
+    const db = getDatabase();
+    const [jobs] = await db.execute("SELECT id FROM install_jobs WHERE id=? AND deleted_at IS NULL LIMIT 1", [jobId]);
+    if (!(jobs as { id: string }[]).length) return NextResponse.json({ error: "ไม่พบงาน" }, { status: 404 });
+    const [history] = await db.execute(
+      `SELECT l.id,l.old_status AS oldStatus,l.new_status AS newStatus,
+        l.changed_at AS changedAt,l.reauthenticated,u.display_name AS changedBy
+       FROM job_status_logs l JOIN users u ON u.id=l.changed_by_user_id
+       WHERE l.job_id=? ORDER BY l.changed_at DESC,l.id DESC LIMIT 100`,
+      [jobId],
+    );
+    return NextResponse.json({ history });
+  } catch (error) {
+    const status = error instanceof Error && error.message === "FORBIDDEN" ? 403 : 503;
+    return NextResponse.json({ error: status === 403 ? "ไม่มีสิทธิ์ดูประวัติสถานะ" : "โหลดประวัติสถานะไม่สำเร็จ" }, { status });
+  }
+}
+
 export async function PATCH(request: Request, context: { params: Promise<{ jobId: string }> }) {
   try {
     const user = await getCurrentUser();

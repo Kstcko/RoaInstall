@@ -1,0 +1,94 @@
+import { createHash } from "node:crypto";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+
+const mockExecute = vi.fn();
+const mockConnection = {
+  beginTransaction: vi.fn(),
+  execute: mockExecute,
+  commit: vi.fn(),
+  rollback: vi.fn(),
+  release: vi.fn(),
+};
+const mockGetDatabase = vi.fn(() => ({
+  getConnection: vi.fn(() => mockConnection),
+}));
+
+vi.mock("@/lib/db", () => ({
+  getDatabase: mockGetDatabase,
+}));
+
+vi.mock("@/lib/auth", () => ({
+  hashPassword: vi.fn(async () => "new-password-hash"),
+}));
+
+vi.mock("@/lib/audit", () => ({
+  writeAuditLog: vi.fn(async () => {}),
+}));
+
+vi.mock("@/lib/csrf", () => ({
+  validateCsrfToken: vi.fn(async () => true),
+}));
+
+describe("POST /api/auth/password-reset/confirm", () => {
+  const token = "A".repeat(43);
+  const tokenHash = createHash("sha256").update(token).digest("hex");
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    mockExecute.mockReset().mockResolvedValue([[], []]);
+    mockGetDatabase.mockClear();
+  });
+
+  async function postToken(value = token) {
+    const { POST } = await import("@/app/api/auth/password-reset/confirm/route");
+    return POST(new Request("http://localhost/api/auth/password-reset/confirm", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ token: value, password: "a-secure-new-password" }),
+    }));
+  }
+
+  it.each(["expired", "already-used"])("rejects a %s reset token", async () => {
+    const response = await postToken();
+
+    expect(response.status).toBe(400);
+    expect(mockExecute).toHaveBeenCalledWith(
+      expect.stringContaining("consumed_at IS NULL AND t.expires_at>UTC_TIMESTAMP(3)"),
+      [tokenHash],
+    );
+    expect(mockExecute).not.toHaveBeenCalledWith(
+      expect.stringContaining("UPDATE users SET password_hash=?"),
+      expect.anything(),
+    );
+  });
+
+  it("accepts an older unexpired token and invalidates remaining tokens after success", async () => {
+    mockExecute.mockResolvedValueOnce([[{ userId: "user-1" }], []]);
+
+    const response = await postToken();
+
+    expect(response.status).toBe(200);
+    expect(mockExecute).toHaveBeenNthCalledWith(
+      1,
+      expect.stringContaining("FOR UPDATE"),
+      [tokenHash],
+    );
+    expect(mockExecute).toHaveBeenCalledWith(
+      expect.stringContaining("DELETE FROM password_reset_tokens WHERE user_id=? AND token_hash<>?"),
+      ["user-1", tokenHash],
+    );
+    expect(mockConnection.commit).toHaveBeenCalledTimes(1);
+  });
+
+  it("uses a row-locking token lookup to serialize concurrent reuse", async () => {
+    mockExecute.mockResolvedValueOnce([[{ userId: "user-1" }], []]);
+
+    await postToken();
+
+    expect(mockExecute).toHaveBeenCalledWith(
+      expect.stringContaining("FOR UPDATE"),
+      [tokenHash],
+    );
+    expect(mockConnection.beginTransaction).toHaveBeenCalledTimes(1);
+  });
+});

@@ -30,7 +30,7 @@
     if (existing) return existing;
     try {
       await originalFetch('/api/auth/session', { method: 'GET', credentials: 'same-origin' });
-    } catch (e) {
+    } catch {
       // เรียก session ไม่สำเร็จ ให้ตรวจสอบ token ด้านล่างต่อ
     }
     const token = getCsrfToken();
@@ -62,7 +62,7 @@
     let result;
     try {
       result = await response.json();
-    } catch (e) {
+    } catch {
       result = {};
     }
     if (!response.ok) {
@@ -84,9 +84,11 @@
       case 'currentUser':
         return { url: '/api/auth/session', method: 'GET', body: null };
       case 'updateProfile':
-        return { url: '/api/profile', method: 'PUT', body: { firstName: data.firstName, lastName: data.lastName } };
+        return { url: '/api/profile', method: 'PUT', body: { displayName: data.displayName } };
       case 'updateAvatar':
         return { url: '/api/profile', method: 'PUT', body: { avatar: data.avatar, avatarStyle: data.avatarStyle } };
+      case 'changePassword':
+        return { url: '/api/profile', method: 'PUT', body: { currentPassword: data.currentPassword, newPassword: data.newPassword } };
       case 'resetPassword':
         return { url: '/api/auth/password-reset/confirm', method: 'POST', body: { token: data.token, password: data.password } };
       case 'requestPasswordReset':
@@ -94,19 +96,28 @@
       case 'listUsers':
         return { url: '/api/staff/users', method: 'GET', body: null };
       case 'createEmployee':
-        return { url: '/api/staff/users', method: 'POST', body: { firstName: data.firstName, lastName: data.lastName, email: data.email, phone: data.phone, role: data.role, password: data.password } };
+        return { url: '/api/staff/users', method: 'POST', body: { username: data.username, displayName: data.displayName, email: data.email, role: data.role, password: data.password } };
       case 'deleteEmployee':
-        return { url: `/api/staff/users/${data.userId}`, method: 'DELETE', body: null };
+        return { url: `/api/staff/users/${data.userId}`, method: 'PATCH', body: { active: false } };
+      case 'reactivateEmployee':
+        return { url: `/api/staff/users/${data.userId}`, method: 'PATCH', body: { active: true } };
       case 'updateRole':
-        return { url: `/api/staff/users/${data.userId}`, method: 'PUT', body: { role: data.role } };
+        return { url: `/api/staff/users/${data.userId}`, method: 'PATCH', body: { role: data.role } };
       case 'listRolePermissions':
         return { url: '/api/staff/permissions', method: 'GET', body: null };
       case 'updateRolePermissions':
-        return { url: '/api/staff/permissions', method: 'PUT', body: { role: data.role, permissions: data.permissions } };
+        return {
+          url: '/api/staff/permissions',
+          method: 'PATCH',
+          body: {
+            roleCode: data.role,
+            permissions: Object.entries(data.permissions || {}).filter(([, allowed]) => allowed === true).map(([code]) => code)
+          }
+        };
       case 'setDeveloperVisibility':
         return { url: '/api/staff/users/visibility', method: 'POST', body: { visible: data.visible } };
       case 'adminResetPassword':
-        return { url: `/api/staff/users/${data.userId}/password-reset`, method: 'POST', body: { password: data.password } };
+        return { url: `/api/staff/users/${data.userId}/password-reset`, method: 'POST', body: {} };
       default:
         return null;
     }
@@ -134,14 +145,14 @@
       case 'pending':
         return { url: '/api/site-updates/pending', method: 'GET', body: null };
       case 'publish':
-        return { url: '/api/site-updates', method: 'POST', body: { title: data.title, summary: data.summary } };
+        return { url: '/api/site-updates', method: 'POST', body: { title: data.title, body: data.summary, category: 'general' } };
       default:
         return null;
     }
   }
 
   /* =====================================================
-   * ส่วนที่แปลงคำสั่ง api/tasks.php ไปใช้ Next.js API จริง
+   * แปลงคำสั่งหน้ารายการงานไปใช้ Next.js API
    * (หน้า services และ Work ใช้ชุดคำสั่งนี้)
    * ===================================================== */
 
@@ -196,9 +207,10 @@
   function jobToTrashTask(job) {
     const task = jobToTask(job);
     task.deletedAt = job.deletedAt || null;
-    task.expiresAt = (job.daysRemaining !== null && job.daysRemaining !== undefined)
-      ? new Date(Date.now() + Number(job.daysRemaining) * 86400000).toISOString()
+    task.expiresAt = job.deletedAt
+      ? new Date(new Date(job.deletedAt).getTime() + 30 * 86400000).toISOString()
       : null;
+    task.permanentDeleteAllowed = job.permanentDeleteAllowed === true || job.permanentDeleteAllowed === 1;
     return task;
   }
 
@@ -216,19 +228,62 @@
     return all;
   }
 
+  async function fetchAllTrashJobs() {
+    const firstPage = await apiJson('/api/jobs?trash=1&page=1', { method: 'GET' });
+    const { total, totalPages, pageSize } = firstPage;
+    if (!Number.isSafeInteger(total) || total < 0 ||
+      !Number.isSafeInteger(pageSize) || pageSize < 1 ||
+      !Number.isSafeInteger(totalPages) || totalPages !== Math.max(1, Math.ceil(total / pageSize)) ||
+      firstPage.page !== 1 || !Array.isArray(firstPage.jobs)) {
+      throw new Error('เซิร์ฟเวอร์ส่งข้อมูลถังขยะไม่ครบ กรุณาโหลดใหม่');
+    }
+
+    const jobs = [];
+    const jobIds = new Set();
+    for (let page = 1; page <= totalPages; page += 1) {
+      const result = page === 1
+        ? firstPage
+        : await apiJson(`/api/jobs?trash=1&page=${page}`, { method: 'GET' });
+      const expectedCount = Math.min(pageSize, Math.max(0, total - (page - 1) * pageSize));
+      if (result.page !== page || result.total !== total || result.totalPages !== totalPages ||
+        result.pageSize !== pageSize || !Array.isArray(result.jobs) || result.jobs.length !== expectedCount) {
+        throw new Error('รายการถังขยะเปลี่ยนแปลงระหว่างโหลด กรุณาลองใหม่');
+      }
+
+      for (const job of result.jobs) {
+        const id = job && job.id !== undefined && job.id !== null ? String(job.id) : '';
+        if (!id || jobIds.has(id)) {
+          throw new Error('เซิร์ฟเวอร์ส่งรายการถังขยะซ้ำหรือไม่ครบ กรุณาโหลดใหม่');
+        }
+        jobIds.add(id);
+        jobs.push(job);
+      }
+    }
+
+    if (jobs.length !== total) {
+      throw new Error('เซิร์ฟเวอร์ส่งข้อมูลถังขยะไม่ครบ กรุณาโหลดใหม่');
+    }
+    return jobs;
+  }
+
   // สร้างรายการอุปกรณ์ (items) จาก Serial Number ที่กรอกในฟอร์ม
   function buildJobItems(task) {
     const serials = Array.isArray(task.assetIdentifiers) && task.assetIdentifiers.length
       ? task.assetIdentifiers
       : [task.assetIdentifier].filter(Boolean);
     const list = serials.length ? serials : [''];
-    return list.map(serial => ({
-      itemName: task.detail || 'รายการงาน',
-      serialNumber: serial || null,
-      // ใช้แผนกจริงของอุปกรณ์ ไม่ใช้ชื่อผู้ที่แจ้ง (requester) มาเป็นแผนก
-      department: task.itemDepartment || null,
-      assignedUserId: null
-    }));
+    const existingItems = Array.isArray(task.items) ? task.items : [];
+    return list.map((serial, index) => {
+      const existing = existingItems.find(item => item.serialNumber === serial) || existingItems[index];
+      return {
+        ...(existing && existing.id ? { id: existing.id } : {}),
+        itemName: task.detail || (existing && existing.itemName) || 'รายการงาน',
+        serialNumber: serial || null,
+        // ใช้แผนกจริงของอุปกรณ์ ไม่ใช้ชื่อผู้ที่แจ้ง (requester) มาเป็นแผนก
+        department: (existing && existing.department) || task.itemDepartment || null,
+        assignedUserId: (existing && existing.assignedUserId) || null
+      };
+    });
   }
 
   // สร้างงานใหม่ผ่าน POST /api/jobs
@@ -246,21 +301,21 @@
     return result.id;
   }
 
-  // แก้ไขงานเดี่ยวผ่าน PATCH /api/jobs/:id และ PUT /api/jobs/:id/items
+  // แก้ไขข้อมูลงานและอุปกรณ์พร้อมกันภายใน transaction เดียว
   async function updateJob(task) {
     const jobId = task.id;
     const patch = {
       jobNumber: task.taskId,
       jobName: task.detail || null,
       createdDate: task.date,
-      deliveryDate: task.dueAt
+      deliveryDate: task.dueAt,
+      items: buildJobItems(task)
     };
     if (task.technicianId) patch.supervisorId = task.technicianId;
     if ('assistantId' in task || 'installationAssistantId' in task) {
       patch.assistantId = task.assistantId || task.installationAssistantId || null;
     }
     await apiJson(`/api/jobs/${jobId}`, { method: 'PATCH', body: JSON.stringify(patch) });
-    await apiJson(`/api/jobs/${jobId}/items`, { method: 'PUT', body: JSON.stringify({ items: buildJobItems(task) }) });
   }
 
   // เปลี่ยนสถานะงาน ถ้าเป็นเสร็จแล้วต้องยืนยันชื่อผู้ใช้และรหัสผ่าน
@@ -274,7 +329,7 @@
     await apiJson(`/api/jobs/${data.id}/status`, { method: 'PATCH', body: JSON.stringify(body) });
   }
 
-  // จัดการคำสั่งทั้งหมดของ api/tasks.php แล้วคืน object ผลลัพธ์
+  // จัดการคำสั่งงานและคืนผลลัพธ์ในรูปแบบ Response
   async function handleTasksAction(action, data) {
     switch (action) {
       case 'permissions': {
@@ -287,8 +342,8 @@
         return { tasks: jobs.map(jobToTask), permissions: mapTaskPermissions(session.permissions) };
       }
       case 'trash': {
-        const result = await apiJson('/api/jobs?trash=1', { method: 'GET' });
-        return { tasks: (result.jobs || []).map(jobToTrashTask) };
+        const jobs = await fetchAllTrashJobs();
+        return { tasks: jobs.map(jobToTrashTask) };
       }
       case 'technicians': {
         const result = await apiJson('/api/jobs/assignees', { method: 'GET' });
@@ -328,6 +383,9 @@
       case 'restore':
         await apiJson(`/api/jobs/${data.id}/trash`, { method: 'PATCH', body: '{}' });
         return { ok: true };
+      case 'permanentDelete':
+        await apiJson(`/api/jobs/${data.id}/trash`, { method: 'DELETE' });
+        return { ok: true };
       case 'assignTechnician':
         await apiJson(`/api/jobs/${data.id}`, { method: 'PATCH', body: JSON.stringify({ supervisorId: data.technicianId }) });
         return { ok: true };
@@ -340,6 +398,8 @@
       case 'updateStatus':
         await updateStatus(data);
         return { ok: true };
+      case 'statusHistory':
+        return await apiJson(`/api/jobs/${data.id}/status`, { method: 'GET' });
       case 'notifications': {
         const result = await apiJson('/api/notifications', { method: 'GET' });
         return {
@@ -363,164 +423,151 @@
     }
   }
 
-  window.fetch = async function (input, init) {
-    const url = typeof input === 'string' ? input : input.url;
-    const isOldApi = typeof url === 'string' && (url.startsWith('api/users.php') || url.startsWith('api/install_reports.php') || url.startsWith('api/site_updates.php') || url.startsWith('api/tasks.php'));
-
-    if (!isOldApi) {
-      return originalFetch.apply(this, arguments);
-    }
-
-    let action = '';
-    let data = {};
-
-    if (init && init.body) {
+  async function requestMappedApi(type, action, data = {}) {
+    if (type === 'tasks') {
       try {
-        const parsed = JSON.parse(init.body);
-        action = parsed.action || '';
-        data = parsed;
-      } catch (e) {
-      }
-    }
-
-    // api/tasks.php ใช้หลาย endpoint ภายใน จึงแยกไปจัดการแยกต่างหาก
-    if (url.startsWith('api/tasks.php')) {
-      let result;
-      let status = 200;
-      try {
-        result = await handleTasksAction(action, data);
+        return new Response(JSON.stringify(await handleTasksAction(action, data)), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' }
+        });
       } catch (error) {
-        status = error && error.status ? error.status : 503;
-        result = { message: (error && error.message) || 'ดำเนินการกับรายการงานไม่สำเร็จ' };
+        return new Response(JSON.stringify({ message: error.message || 'ดำเนินการกับรายการงานไม่สำเร็จ' }), {
+          status: error.status || 503,
+          headers: { 'Content-Type': 'application/json' }
+        });
       }
-      return new Response(JSON.stringify(result), {
-        status,
+    }
+
+    const mapped = type === 'users'
+      ? mapUsersAction(action, data)
+      : type === 'reports'
+        ? mapInstallReportsAction(action, data)
+        : type === 'siteUpdates'
+          ? mapSiteUpdatesAction(action, data)
+          : null;
+    if (!mapped) {
+      console.warn('[Next API] Unsupported action:', action);
+      return new Response(JSON.stringify({ error: 'ไม่รองรับคำสั่งนี้ใน Next.js API' }), {
+        status: 404,
         headers: { 'Content-Type': 'application/json' }
       });
     }
 
-    let mapped = null;
-    if (url.startsWith('api/users.php')) {
-      mapped = mapUsersAction(action, data);
-    } else if (url.startsWith('api/install_reports.php')) {
-      mapped = mapInstallReportsAction(action, data);
-    } else if (url.startsWith('api/site_updates.php')) {
-      mapped = mapSiteUpdatesAction(action, data);
-    }
-
-    if (!mapped) {
-      console.warn('[API Compat] Unknown action:', action, 'for', url);
-      return originalFetch.apply(this, arguments);
-    }
-
-    const fetchInit = {
-      method: mapped.method,
-      headers: { 'Content-Type': 'application/json' },
-    };
-
-    if (mapped.body) {
-      fetchInit.body = JSON.stringify(mapped.body);
-    }
-
-    // ก่อน POST/PUT/DELETE ให้เตรียม CSRF token ให้พร้อมก่อน
-    if (mapped.method !== 'GET') {
-      await ensureCsrfToken();
-    }
-
+    if (mapped.method !== 'GET') await ensureCsrfToken();
+    const fetchInit = { method: mapped.method, headers: { 'Content-Type': 'application/json' } };
+    if (mapped.body) fetchInit.body = JSON.stringify(mapped.body);
     const response = await fetchWithCsrf(mapped.url, fetchInit);
-
     let result;
     try {
       result = await response.json();
-    } catch (e) {
+    } catch {
       result = { message: 'เซิร์ฟเวอร์ส่งข้อมูลไม่ถูกต้อง' };
     }
-
     if (!response.ok) {
-      const error = new Error(result.message || result.error || 'ดำเนินการไม่สำเร็จ');
-      error.status = response.status;
-      error.response = response;
-      error.result = result;
-      throw error;
+      const requestError = new Error(result.message || result.error || 'ดำเนินการไม่สำเร็จ');
+      requestError.status = response.status;
+      requestError.response = response;
+      requestError.result = result;
+      throw requestError;
     }
 
-    // Transform responses for compatibility
-    if (url.startsWith('api/users.php') && action === 'login') {
-      // Fetch user after successful login
-      if (result.ok) {
-        try {
-          const userResponse = await fetchWithCsrf('/api/auth/session', { method: 'GET' });
-          const userData = await userResponse.json();
-          if (userData.user) {
-            result = { user: userData.user };
-          }
-        } catch (e) {
-          console.warn('[API Compat] Failed to fetch user after login:', e);
-        }
+    if (type === 'users' && action === 'login' && result.ok) {
+      const sessionResponse = await fetchWithCsrf('/api/auth/session', { method: 'GET' });
+      const sessionData = await sessionResponse.json();
+      if (!sessionResponse.ok || !sessionData.user) {
+        const sessionError = new Error(sessionData.error || 'เข้าสู่ระบบแล้วแต่โหลดข้อมูล session ไม่สำเร็จ');
+        sessionError.status = sessionResponse.status || 503;
+        throw sessionError;
       }
+      result = { user: mapUser(sessionData.user) };
     }
-
-    if (url.startsWith('api/users.php') && (action === 'updateProfile' || action === 'updateAvatar')) {
-      // หลังบันทึกโปรไฟล์ ให้ดึงข้อมูลผู้ใช้ล่าสุดกลับไปให้หน้าเว็บแสดงผล
-      if (result.ok) {
-        try {
-          const sessionResponse = await fetchWithCsrf('/api/auth/session', { method: 'GET' });
-          const sessionData = await sessionResponse.json();
-          result = {
-            user: sessionData.user,
-            message: action === 'updateAvatar' ? 'บันทึกรูปโปรไฟล์เรียบร้อยแล้ว' : 'บันทึกข้อมูลโปรไฟล์เรียบร้อยแล้ว'
-          };
-        } catch (e) {
-          result = { user: result.user, message: 'บันทึกสำเร็จ' };
-        }
-      }
+    if (type === 'users' && action === 'currentUser' && result.user) {
+      result.user = mapUser(result.user);
     }
-
-    if (url.startsWith('api/install_reports.php') && action === 'tasks') {
-      // Transform /api/reports/jobs response to expected format
-      if (result.jobs) {
-        result = {
-          tasks: result.jobs.map((job) => ({
-            id: job.id,
-            taskId: job.jobNumber,
-            assetIdentifier: job.serialNumbers || '',
-            department: job.departments || '',
-            detail: job.jobName || '',
-            technician: job.supervisor || '',
-          })),
-        };
+    if (type === 'users' && ['updateProfile', 'updateAvatar'].includes(action) && result.ok) {
+      const sessionResponse = await fetchWithCsrf('/api/auth/session', { method: 'GET' });
+      const sessionData = await sessionResponse.json();
+      if (!sessionResponse.ok || !sessionData.user) {
+        const sessionError = new Error(sessionData.error || 'บันทึกข้อมูลแล้วแต่โหลดข้อมูลโปรไฟล์ไม่สำเร็จ');
+        sessionError.status = sessionResponse.status || 503;
+        throw sessionError;
       }
+      result = {
+        user: mapUser(sessionData.user),
+        message: action === 'updateAvatar' ? 'บันทึกรูปโปรไฟล์เรียบร้อยแล้ว' : 'บันทึกข้อมูลโปรไฟล์เรียบร้อยแล้ว'
+      };
     }
-
-    if (url.startsWith('api/site_updates.php') && action === 'pending') {
-      // Transform pending updates to expected format
-      if (result.updates && result.updates.length > 0) {
-        result = {
-          changes: result.updates.map((u) => ({ area: u.title, action: 'updated', count: 1 })),
-        };
-      } else {
-        result = { initialized: true, message: 'ไม่พบไฟล์ที่เปลี่ยนแปลงจากประกาศครั้งล่าสุด' };
-      }
+    if (type === 'users' && action === 'listUsers') {
+      result.users = Array.isArray(result.users) ? result.users.map(mapUser) : result.users;
     }
-
-    if (url.startsWith('api/site_updates.php') && action === 'list') {
-      // Transform site updates to include changes array
-      if (result.updates) {
-        result.updates = result.updates.map((u) => ({ ...u, changes: [] }));
-        result.unreadCount = result.unreadCount ?? 0;
+    if (type === 'users' && action === 'listRolePermissions') {
+      const permissions = {};
+      for (const role of result.roles || []) permissions[role.code] = {};
+      for (const grant of result.grants || []) {
+        if (permissions[grant.roleCode]) permissions[grant.roleCode][grant.permissionCode] = Boolean(grant.allowed);
       }
+      result = { permissions };
     }
+    if (type === 'users' && action === 'createEmployee' && result.ok) result.message = 'สร้างบัญชีพนักงานเรียบร้อยแล้ว';
+    if (type === 'users' && action === 'deleteEmployee' && result.ok) result.message = 'ปิดบัญชีพนักงานเรียบร้อยแล้ว';
+    if (type === 'users' && action === 'reactivateEmployee' && result.ok) result.message = 'เปิดใช้งานบัญชีพนักงานเรียบร้อยแล้ว';
+    if (type === 'users' && action === 'updateRole' && result.ok) result.message = 'เปลี่ยน Role เรียบร้อยแล้ว';
+    if (type === 'users' && action === 'adminResetPassword' && result.ok) result.message = 'ส่งลิงก์ตั้งรหัสผ่านใหม่ไปยังอีเมลแล้ว';
+    if (type === 'users' && action === 'updateRolePermissions' && result.ok) result.message = 'บันทึกสิทธิ์เรียบร้อยแล้ว';
 
-    if (url.startsWith('api/site_updates.php') && action === 'publish') {
-      // Transform publish response to include message
-      if (result.ok) {
-        result = { message: 'เผยแพร่ประกาศเรียบร้อยแล้ว' };
-      }
+    if (type === 'reports' && action === 'tasks' && result.jobs) {
+      result = {
+        tasks: result.jobs.map((job) => ({
+          id: job.id,
+          taskId: job.jobNumber,
+          assetIdentifier: job.serialNumbers || '',
+          department: job.departments || '',
+          detail: job.jobName || '',
+          technician: job.supervisor || '',
+        })),
+      };
+    }
+    if (type === 'siteUpdates' && action === 'pending') {
+      result = result.updates && result.updates.length > 0
+        ? { changes: result.updates.map((update) => ({ area: update.title, action: 'updated', count: 1 })) }
+        : { initialized: true, message: 'ไม่พบไฟล์ที่เปลี่ยนแปลงจากประกาศครั้งล่าสุด' };
+    }
+    if (type === 'siteUpdates' && action === 'list' && Array.isArray(result.updates)) {
+      result.updates = result.updates.map((update) => {
+        const item = update && typeof update === 'object' ? update : {};
+        const summary = typeof item.summary === 'string'
+          ? item.summary
+          : typeof item.body === 'string'
+            ? item.body
+            : '';
+        return { ...item, summary, changes: [] };
+      });
+      result.unreadCount = result.unreadCount ?? 0;
+    }
+    if (type === 'siteUpdates' && action === 'publish' && result.ok) {
+      result = { message: 'เผยแพร่ประกาศเรียบร้อยแล้ว' };
     }
 
     return new Response(JSON.stringify(result), {
       status: response.status,
       headers: { 'Content-Type': 'application/json' }
     });
+  }
+
+  window.AppApi = {
+    users: (action, data) => requestMappedApi('users', action, data),
+    tasks: (action, data) => requestMappedApi('tasks', action, data),
+    installReports: (action, data) => requestMappedApi('reports', action, data),
+    siteUpdates: (action, data) => requestMappedApi('siteUpdates', action, data)
   };
+
+  function mapUser(user) {
+    if (!user || typeof user !== 'object') return user;
+    return {
+      ...user,
+      userId: user.userId || user.id,
+      firstName: user.firstName || user.displayName || '',
+      lastName: user.lastName || ''
+    };
+  }
 })();

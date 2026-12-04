@@ -5,7 +5,7 @@ const AppStorage = {
     try {
       const value = localStorage.getItem(key);
       return value === null ? fallback : JSON.parse(value);
-    } catch (error) {
+    } catch {
       return fallback;
     }
   },
@@ -25,7 +25,7 @@ const AppStorage = {
     try {
       const value = sessionStorage.getItem(key);
       return value === null ? fallback : JSON.parse(value);
-    } catch (error) {
+    } catch {
       return fallback;
     }
   },

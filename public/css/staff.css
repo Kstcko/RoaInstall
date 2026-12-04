@@ -455,6 +455,7 @@
 }
 
 .staff-delete-button,
+.staff-reactivate-button,
 .staff-reset-password-button {
   display: inline-flex;
   align-items: center;
@@ -471,6 +472,24 @@
   font-weight: 700;
   cursor: pointer;
   transition: background .18s ease, border-color .18s ease, transform .18s ease;
+}
+
+.staff-reactivate-button {
+  border: 1px solid #abefc6;
+  border-radius: var(--n-radius-sm);
+  color: #067647;
+  background: #ecfdf3;
+  font: inherit;
+  font-size: .78rem;
+  font-weight: 700;
+  cursor: pointer;
+  transition: background .18s ease, border-color .18s ease, transform .18s ease;
+}
+
+.staff-reactivate-button:hover:not(:disabled) {
+  border-color: #75e0a7;
+  background: #dcfae6;
+  transform: translateY(-1px);
 }
 
 .staff-reset-password-button {
@@ -492,18 +511,20 @@
 }
 
 .staff-delete-button:focus-visible,
+.staff-reactivate-button:focus-visible,
 .staff-reset-password-button:focus-visible {
   outline: 3px solid rgba(217, 45, 32, .24);
   outline-offset: 2px;
 }
 
 .staff-delete-button:disabled,
+.staff-reactivate-button:disabled,
 .staff-reset-password-button:disabled {
   cursor: wait;
   opacity: .65;
 }
 
-.staff-developer-note {
+.staff-self-note {
   grid-column: 1 / -1;
   margin: .1rem 0 0;
   color: var(--n-slate);

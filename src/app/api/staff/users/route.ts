@@ -12,13 +12,15 @@ export async function GET() {
   try {
     const user = await getCurrentUser();
     if (!user) return NextResponse.json({ error: "กรุณาเข้าสู่ระบบ" }, { status: 401 });
+    if (user.role !== "admin") return NextResponse.json({ error: "เฉพาะผู้ดูแลระบบเท่านั้นที่จัดการบัญชีได้" }, { status: 403 });
     await requirePermission(user.id, "users.manage");
     const db = getDatabase();
     const [[rows], [roles], [settings]] = await Promise.all([
       db.execute(
-        `SELECT u.id,u.username,u.email,u.display_name AS displayName,
+        `SELECT u.id,u.username,u.email,u.display_name AS displayName,u.created_at AS createdAt,
           r.code AS role,r.name AS roleName,(u.is_active=1) AS active,u.last_login_at AS lastLoginAt
-         FROM users u JOIN roles r ON r.id=u.role_id ORDER BY u.display_name ASC`,
+         FROM users u JOIN roles r ON r.id=u.role_id
+         ORDER BY u.is_active DESC,u.display_name ASC`,
       ),
       db.execute("SELECT code,name FROM roles WHERE is_active=1 ORDER BY name ASC"),
       db.execute("SELECT value FROM site_settings WHERE `key` = 'developer_visible_to_admins' LIMIT 1"),
@@ -35,6 +37,7 @@ export async function POST(request: Request) {
   try {
     const actor = await getCurrentUser();
     if (!actor) return NextResponse.json({ error: "กรุณาเข้าสู่ระบบ" }, { status: 401 });
+    if (actor.role !== "admin") return NextResponse.json({ error: "เฉพาะผู้ดูแลระบบเท่านั้นที่จัดการบัญชีได้" }, { status: 403 });
     await requirePermission(actor.id, "users.manage");
     const body = await readJsonObject(request);
     if (!body) return NextResponse.json({ error: "ข้อมูลไม่ถูกต้อง" }, { status: 400 });

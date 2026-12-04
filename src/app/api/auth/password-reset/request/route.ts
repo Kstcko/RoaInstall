@@ -1,13 +1,71 @@
 // ไฟล์นี้ส่งลิงก์ตั้งรหัสผ่านใหม่ไปยังอีเมลของผู้ใช้
 import { createHash, randomBytes } from "node:crypto";
-import { NextResponse } from "next/server";
+import { after, NextResponse } from "next/server";
 import { getDatabase } from "@/lib/db";
 import { sendPasswordResetEmail } from "@/lib/email";
-import { getRateLimitKey, isRateLimited, recordFailedAttempt } from "@/lib/rate-limit";
+import { consumeRateLimitAttempt, getRateLimitKey } from "@/lib/rate-limit";
 import { readJsonObject } from "@/lib/request";
 import { validateCsrfToken } from "@/lib/csrf";
 
 const GENERIC_RESPONSE = { message: "หากอีเมลนี้มีบัญชีอยู่ ระบบจะส่งลิงก์ตั้งรหัสผ่านให้" };
+
+async function processPasswordReset(email: string, baseUrl: URL): Promise<void> {
+  let stage = "find_account";
+  try {
+    const db = getDatabase();
+    if (Math.random() < 0.01) {
+      await db.execute(
+        "DELETE FROM password_reset_tokens WHERE expires_at < UTC_TIMESTAMP(3) OR consumed_at IS NOT NULL",
+      );
+    }
+    const [rows] = await db.execute(
+      "SELECT id,email,display_name AS displayName FROM users WHERE email=? AND is_active=1 LIMIT 1",
+      [email],
+    );
+    const account = (rows as { id: string; email: string; displayName: string }[])[0];
+    if (!account) return;
+
+    stage = "create_token";
+    const token = randomBytes(32).toString("base64url");
+    const tokenHash = createHash("sha256").update(token).digest("hex");
+    const connection = await db.getConnection();
+    try {
+      await connection.beginTransaction();
+      const [activeRows] = await connection.execute(
+        "SELECT id FROM users WHERE id=? AND is_active=1 FOR UPDATE",
+        [account.id],
+      );
+      if (!(activeRows as { id: string }[]).length) {
+        await connection.rollback();
+        return;
+      }
+      // Keep earlier unexpired links valid so a later request cannot invalidate an email already sent.
+      await connection.execute(
+        "INSERT INTO password_reset_tokens (token_hash,user_id,expires_at) VALUES (?,?,DATE_ADD(UTC_TIMESTAMP(3),INTERVAL 30 MINUTE))",
+        [tokenHash, account.id],
+      );
+      await connection.commit();
+    } catch (error) {
+      await connection.rollback();
+      throw error;
+    } finally {
+      connection.release();
+    }
+    const resetUrl = new URL("/reset-password", baseUrl);
+    resetUrl.searchParams.set("token", token);
+
+    stage = "send_email";
+    try {
+      await sendPasswordResetEmail(account.email, account.displayName, resetUrl.toString());
+    } catch (error) {
+      await db.execute("DELETE FROM password_reset_tokens WHERE token_hash=?", [tokenHash]);
+      throw error;
+    }
+  } catch (error) {
+    const e = error as { name?: string; code?: string };
+    console.error("[PASSWORD_RESET_REQUEST_FAILED]", { stage, name: e?.name ?? "UnknownError", code: e?.code ?? "UNKNOWN" });
+  }
+}
 
 export async function POST(request: Request) {
   let stage = "parse_request";
@@ -34,62 +92,14 @@ export async function POST(request: Request) {
       throw new Error("APP_BASE_URL_MUST_USE_HTTPS");
     }
 
-    const key = getRateLimitKey(request, "password-reset-request", email);
-    if (await isRateLimited(key)) {
-      return NextResponse.json({ error: "ส่งคำขอถี่เกินไป กรุณารอสักครู่" }, { status: 429, headers: { "Retry-After": "900" } });
+    stage = "rate_limit";
+    const key = getRateLimitKey("password-reset-request", email);
+    if (!(await consumeRateLimitAttempt(key, 3))) {
+      return NextResponse.json(GENERIC_RESPONSE, { status: 202 });
     }
-    await recordFailedAttempt(key, 3);
 
-    stage = "find_account";
-    const db = getDatabase();
-    if (Math.random() < 0.01) {
-      await db.execute(
-        "DELETE FROM password_reset_tokens WHERE expires_at < UTC_TIMESTAMP(3) OR consumed_at IS NOT NULL",
-      );
-    }
-    const [rows] = await db.execute(
-      "SELECT id,email,display_name AS displayName FROM users WHERE email=? AND is_active=1 LIMIT 1",
-      [email],
-    );
-    const account = (rows as { id: string; email: string; displayName: string }[])[0];
-    if (!account) return NextResponse.json(GENERIC_RESPONSE, { status: 202 });
-
-    stage = "create_token";
-    const token = randomBytes(32).toString("base64url");
-    const tokenHash = createHash("sha256").update(token).digest("hex");
-    const connection = await db.getConnection();
-    try {
-      await connection.beginTransaction();
-      const [activeRows] = await connection.execute(
-        "SELECT id FROM users WHERE id=? AND is_active=1 FOR UPDATE",
-        [account.id],
-      );
-      if (!(activeRows as { id: string }[]).length) {
-        await connection.rollback();
-        return NextResponse.json(GENERIC_RESPONSE, { status: 202 });
-      }
-      await connection.execute("DELETE FROM password_reset_tokens WHERE user_id=?", [account.id]);
-      await connection.execute(
-        "INSERT INTO password_reset_tokens (token_hash,user_id,expires_at) VALUES (?,?,DATE_ADD(UTC_TIMESTAMP(3),INTERVAL 30 MINUTE))",
-        [tokenHash, account.id],
-      );
-      await connection.commit();
-    } catch (error) {
-      await connection.rollback();
-      throw error;
-    } finally {
-      connection.release();
-    }
-    const resetUrl = new URL("/reset-password", baseUrl);
-    resetUrl.searchParams.set("token", token);
-
-    stage = "send_email";
-    try {
-      await sendPasswordResetEmail(account.email, account.displayName, resetUrl.toString());
-    } catch (error) {
-      await db.execute("DELETE FROM password_reset_tokens WHERE token_hash=?", [tokenHash]);
-      throw error;
-    }
+    stage = "schedule_delivery";
+    after(() => processPasswordReset(email, baseUrl));
     return NextResponse.json(GENERIC_RESPONSE, { status: 202 });
   } catch (error) {
     const e = error as { name?: string; code?: string };

@@ -26,11 +26,7 @@ document.addEventListener('DOMContentLoaded', () => {
     const submitButton = form.querySelector('[type="submit"]');
     submitButton.disabled = true;
     try {
-      const response = await fetch('api/users.php', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ action: 'resetPassword', token, password })
-      });
+      const response = await AppApi.users('resetPassword', { token, password });
       const result = await response.json();
       if (!response.ok) throw new Error(result.message || 'ตั้งรหัสผ่านใหม่ไม่สำเร็จ');
       window.location.replace(`Login.html?passwordReset=success`);

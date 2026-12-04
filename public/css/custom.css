@@ -712,6 +712,11 @@ a { text-decoration: none; }
 .s-status-form input:focus { border-color: #528bff; box-shadow: 0 0 0 4px rgba(21, 94, 239, .12); }
 .s-status-actions { display: flex; justify-content: flex-end; gap: .65rem; margin-top: 1.1rem; }
 .s-status-actions button { min-height: 42px; padding: .6rem .95rem; border-radius: 10px; font-size: .8rem; font-weight: 700; }
+.s-history-button { margin-right: .35rem; padding: .3rem .45rem; border: 1px solid #c7d7fe; border-radius: 7px; color: #1849a9; background: #fff; font: inherit; font-size: .68rem; }
+.s-status-history-list { display: grid; gap: .65rem; max-height: 50vh; margin: .75rem 0 0; padding: 0; overflow: auto; list-style: none; }
+.s-status-history-list li { display: grid; gap: .2rem; padding: .65rem; border: 1px solid #eaecf0; border-radius: 9px; color: #475467; font-size: .78rem; }
+.s-status-history-list li strong { color: #101828; }
+.s-status-history-list li small { color: #067647; }
 .delete-dialog { position: fixed; inset: 0; z-index: 30; display: grid; place-items: center; padding: 1rem; background: rgba(16, 24, 40, .58); backdrop-filter: blur(5px); }
 .delete-dialog[hidden] { display: none; }
 .delete-form { width: min(100%, 430px); padding: 1.75rem; border: 1px solid rgba(255, 255, 255, .75); border-radius: 20px; background: #fff; box-shadow: 0 24px 70px rgba(16, 24, 40, .24); animation: delete-dialog-enter .2s ease-out; }

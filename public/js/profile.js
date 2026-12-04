@@ -2,35 +2,28 @@
 document.addEventListener('DOMContentLoaded', async () => {
   const roleLabels = {
     admin: 'Admin',
-    accounting: 'แผนกบัญชี',
-    sales: 'แผนกขาย',
-    technician: 'ช่าง',
+    store: 'Store',
+    user: 'User',
     head_technician: 'หัวหน้าช่าง',
-    intern: 'นักศึกษาฝึกงาน',
-    executive: 'ผู้บริหาร',
-    developer: 'Developer'
   };
   const profileInfo = document.getElementById('profileInfo');
   const profileMessage = document.getElementById('profileMessage');
   const loginButton = document.getElementById('loginButton');
   const logoutButton = document.getElementById('logoutButton');
   const profileForm = document.getElementById('profileForm');
+  const passwordForm = document.getElementById('profilePasswordForm');
   const editProfileButton = document.getElementById('editProfileButton');
   const profilePhotoControl = document.getElementById('profilePhotoControl');
   const imageInput = document.getElementById('profileImageInput');
   const staffManagementLink = document.getElementById('staffManagementLink');
-  let currentUser = AppAuth.getCurrentUser();
+  let currentUser = null;
 
   // ส่งคำขอเกี่ยวกับบัญชีผู้ใช้ไปยัง Users API
   const request = async (action, data = {}) => {
-    const response = await fetch('api/users.php', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ action, ...data })
-    });
+    const response = await AppApi.users(action, data);
     const result = await response.json();
     if (!response.ok) {
-      const error = new Error(result.message || 'ดำเนินการไม่สำเร็จ');
+      const error = new Error(result.message || result.error || 'ดำเนินการไม่สำเร็จ');
       error.status = response.status;
       throw error;
     }
@@ -45,6 +38,17 @@ document.addEventListener('DOMContentLoaded', async () => {
     profilePhotoControl.hidden = true;
     imageInput.hidden = true;
     loginButton.hidden = false;
+    logoutButton.hidden = true;
+    staffManagementLink.hidden = true;
+  };
+
+  const showSessionError = message => {
+    profileMessage.textContent = message;
+    profileMessage.classList.remove('p-login');
+    profileInfo.hidden = true;
+    profilePhotoControl.hidden = true;
+    imageInput.hidden = true;
+    loginButton.hidden = true;
     logoutButton.hidden = true;
     staffManagementLink.hidden = true;
   };
@@ -65,7 +69,6 @@ document.addEventListener('DOMContentLoaded', async () => {
     const fullName = `${user.firstName || ''} ${user.lastName || ''}`.trim() || 'ผู้ใช้งาน';
     document.getElementById('profileName').textContent = fullName;
     document.getElementById('profileEmail').textContent = user.email || '-';
-    document.getElementById('profilePhone').textContent = user.phone || '-';
     document.getElementById('profileRole').textContent = roleLabels[user.role] || 'ยังไม่ได้กำหนด';
     document.getElementById('profileImage').src = user.avatar || 'https://i.pravatar.cc/128?img=12';
     document.getElementById('profileImage').alt = `รูปโปรไฟล์ของ ${fullName}`;
@@ -79,30 +82,30 @@ document.addEventListener('DOMContentLoaded', async () => {
     loginButton.hidden = true;
     logoutButton.hidden = false;
     editProfileButton.hidden = false;
-    staffManagementLink.hidden = !['admin', 'developer', 'executive'].includes(user.role);
+    staffManagementLink.hidden = user.role !== 'admin';
   };
 
   // เติมช่องแก้ไขด้วยชื่อปัจจุบันก่อนเปิดฟอร์ม
   const setProfileFormValues = () => {
-    document.getElementById('firstNameInput').value = currentUser.firstName || '';
-    document.getElementById('lastNameInput').value = currentUser.lastName || '';
+    document.getElementById('displayNameInput').value = currentUser.displayName || currentUser.firstName || '';
   };
 
-  if (!currentUser) {
-    showSignedOut('กรุณาเข้าสู่ระบบเพื่อดูโปรไฟล์');
-    return;
-  }
-
   try {
-    const result = await request('currentUser');
-    displayUser(result.user);
-  } catch (error) {
-    if (error.message === 'กรุณาเข้าสู่ระบบใหม่') {
-      AppAuth.logout();
-      showSignedOut(error.message);
+    const session = await AppAuth.getServerSession();
+    if (!session.user) {
+      showSignedOut('กรุณาเข้าสู่ระบบเพื่อดูโปรไฟล์');
       return;
     }
-    showSignedOut(error.message);
+    displayUser(session.user);
+  } catch (error) {
+    if (error && error.status === 401) {
+      AppAuth.logout();
+      showSignedOut('กรุณาเข้าสู่ระบบเพื่อดูโปรไฟล์');
+      return;
+    }
+    showSessionError(error && error.status
+      ? error.message || 'ตรวจสอบ session ไม่สำเร็จ กรุณาลองใหม่'
+      : 'ไม่สามารถเชื่อมต่อเพื่อตรวจสอบ session ได้ กรุณาตรวจสอบเครือข่ายแล้วลองใหม่');
     return;
   }
 
@@ -110,7 +113,7 @@ document.addEventListener('DOMContentLoaded', async () => {
     setProfileFormValues();
     profileForm.hidden = false;
     editProfileButton.hidden = true;
-    document.getElementById('firstNameInput').focus();
+    document.getElementById('displayNameInput').focus();
   });
 
   document.getElementById('cancelProfileButton').addEventListener('click', () => {
@@ -121,7 +124,7 @@ document.addEventListener('DOMContentLoaded', async () => {
   profileForm.addEventListener('submit', async event => {
     event.preventDefault();
     if (!profileForm.reportValidity()) return;
-    if (!await AppDialogs.confirm('ยืนยันบันทึกการเปลี่ยนแปลงชื่อและนามสกุลหรือไม่?', {
+    if (!await AppDialogs.confirm('ยืนยันบันทึกการเปลี่ยนแปลงชื่อที่แสดงหรือไม่?', {
       title: 'บันทึกข้อมูลโปรไฟล์',
       confirmText: 'บันทึก'
     })) return;
@@ -131,12 +134,42 @@ document.addEventListener('DOMContentLoaded', async () => {
     profileMessage.textContent = 'กำลังบันทึกชื่อ...';
     try {
       const result = await request('updateProfile', {
-        firstName: document.getElementById('firstNameInput').value,
-        lastName: document.getElementById('lastNameInput').value
+        displayName: document.getElementById('displayNameInput').value
       });
       displayUser(result.user);
       profileForm.hidden = true;
       profileMessage.textContent = result.message;
+    } catch (error) {
+      profileMessage.textContent = error.message;
+    } finally {
+      submitButton.disabled = false;
+    }
+  });
+
+  passwordForm.addEventListener('submit', async event => {
+    event.preventDefault();
+    if (!passwordForm.reportValidity()) return;
+
+    const currentPassword = document.getElementById('currentPasswordInput').value;
+    const newPassword = document.getElementById('newPasswordInput').value;
+    const confirmPassword = document.getElementById('confirmPasswordInput').value;
+    if (newPassword !== confirmPassword) {
+      profileMessage.textContent = 'รหัสผ่านใหม่และการยืนยันไม่ตรงกัน';
+      return;
+    }
+    if (!await AppDialogs.confirm('เมื่อเปลี่ยนรหัสผ่านแล้ว ระบบจะออกจากระบบทุกอุปกรณ์ ต้องการดำเนินการหรือไม่?', {
+      title: 'ยืนยันเปลี่ยนรหัสผ่าน',
+      confirmText: 'เปลี่ยนรหัสผ่าน'
+    })) return;
+
+    const submitButton = document.getElementById('changePasswordButton');
+    submitButton.disabled = true;
+    profileMessage.textContent = 'กำลังเปลี่ยนรหัสผ่าน...';
+    try {
+      await request('changePassword', { currentPassword, newPassword });
+      passwordForm.reset();
+      AppAuth.logout();
+      showSignedOut('เปลี่ยนรหัสผ่านสำเร็จ กรุณาเข้าสู่ระบบใหม่ด้วยรหัสผ่านใหม่');
     } catch (error) {
       profileMessage.textContent = error.message;
     } finally {
@@ -162,7 +195,7 @@ document.addEventListener('DOMContentLoaded', async () => {
       return;
     }
     if (file.size > 2 * 1024 * 1024) {
-      profileMessage.textContent = 'รูปภาพต้องมีขนาดไม่เกิน 2 MB';
+      profileMessage.textContent = 'รูปภาพต้องมีขนาดไม่เกิน 2 MiB (2,097,152 bytes)';
       event.target.value = '';
       return;
     }

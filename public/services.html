@@ -36,7 +36,7 @@
       </section>
       <div class="s-toolbar"><div class="s-filter-list"><label class="s-filter-label" for="sortFilter">เรียงตาม</label><select id="sortFilter" class="s-select"><option value="newest">ล่าสุด</option><option value="week">1 อาทิตย์</option><option value="month">1 เดือน</option><option value="all">ทั้งหมด</option></select></div><div class="s-tools"><div id="selectionActions" class="s-selection-actions" hidden><span class="s-selection-count"><i class="bi bi-check2-circle"></i> เลือก <strong id="selectedTaskCount">0</strong> งาน</span><button id="openBulkEdit" class="s-bulk-edit" type="button">แก้ไข</button><button id="deleteSelectedTasks" class="s-bulk-delete" type="button">ลบ</button><button id="clearTaskSelection" class="s-clear" type="button">ยกเลิกเลือก</button></div><a class="s-add" href="/install/new"><i class="bi bi-plus-circle"></i>เพิ่มงานใหม่</a></div></div>
       <p class="s-hint"><i class="bi bi-lightbulb"></i> คลิกที่แถวงานเพื่อเลือก แล้วจึงกดแก้ไขหรือลบ</p>
-      <section class="s-table-box"><table class="s-table"><thead><tr><th aria-label="เลือกงาน"></th><th>เลขที่งาน</th><th>ผู้ที่แจ้ง</th><th>รายละเอียดงาน</th><th>Serial Number</th><th>วันที่แจ้ง</th><th>วันที่จัดส่ง</th><th>ช่างที่รับผิดชอบ</th><th>ช่างที่ช่วยเหลือ</th><th>สถานะ</th><th>Report</th></tr></thead><tbody id="taskList">
+      <section class="s-table-box"><table class="s-table"><thead><tr><th aria-label="เลือกงาน"></th><th>เลขที่งาน</th><th>ผู้ที่แจ้ง</th><th>รายละเอียดงาน</th><th>Serial Number</th><th>วันที่แจ้ง</th><th>วันที่จัดส่ง</th><th>ช่างที่รับผิดชอบ</th><th>ช่างที่ช่วยเหลือ</th><th>สถานะ</th><th>ประวัติ / Report</th></tr></thead><tbody id="taskList">
 
       </tbody></table><div class="s-table-foot"><span id="taskSummary">แสดง 0-0 จาก 0 รายการ</span><span id="taskPagination" class="s-page-nav" aria-label="แบ่งหน้ารายการงาน"></span></div></section>
 
@@ -55,7 +55,7 @@
 
       <section id="trashView" class="s-trash-view" hidden>
         <div class="s-trash-head">
-          <div><h1>ถังขยะ</h1><p>กู้คืนงานได้ภายใน 30 วัน งานที่ครบกำหนดจะถูกลบถาวรโดยอัตโนมัติ</p></div>
+          <div><h1>ถังขยะ</h1><p>กู้คืนงานได้ภายใน 30 วัน และลบถาวรได้เมื่อพ้นกำหนดตามสิทธิ์</p></div>
           <button id="backToTasks" class="s-small" type="button"><i class="bi bi-arrow-left"></i> กลับรายการงาน</button>
         </div>
         <section class="s-table-box">
@@ -111,6 +111,16 @@
         <button class="btn btn-primary" type="submit">ยืนยัน</button>
       </div>
     </form>
+  </div>
+  <div id="statusHistoryDialog" class="s-status-dialog" role="dialog" aria-modal="true" aria-labelledby="statusHistoryTitle" hidden>
+    <section class="s-status-form" aria-live="polite">
+      <h2 id="statusHistoryTitle">ประวัติสถานะงาน</h2>
+      <p id="statusHistoryMessage">กำลังโหลดประวัติ...</p>
+      <ol id="statusHistoryList" class="s-status-history-list"></ol>
+      <div class="s-status-actions">
+        <button id="closeStatusHistory" class="btn light-button" type="button">ปิด</button>
+      </div>
+    </section>
   </div>
   <script src="/js/api-compat.js"></script>
   <script src="/js/core/storage.js"></script>

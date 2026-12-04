@@ -27,10 +27,16 @@ export async function POST(_request: Request, context: RouteContext) {
     const connection = await db.getConnection();
     try {
       await connection.beginTransaction();
+      const [updates] = await connection.execute(
+        "SELECT id FROM site_updates WHERE id=? AND is_published=1 FOR UPDATE",
+        [id],
+      );
+      if (!(updates as { id: string }[]).length) {
+        await connection.rollback();
+        return NextResponse.json({ error: "ไม่พบประกาศ" }, { status: 404 });
+      }
       await connection.execute(
-        `INSERT IGNORE INTO user_notifications (id, user_id, title, body, href, read_at)
-         SELECT UUID(), ?, title, body, href, UTC_TIMESTAMP(3)
-         FROM site_updates WHERE id = ?`,
+        "INSERT IGNORE INTO site_update_reads (user_id, site_update_id) VALUES (?,?)",
         [user.id, id],
       );
       await writeAuditLog(connection, user.id, "site_update.read", "site_update", id, {});

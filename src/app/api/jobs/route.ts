@@ -83,7 +83,7 @@ export async function GET(request: Request) {
        FROM install_jobs j LEFT JOIN users s ON s.id=j.supervisor_user_id
        LEFT JOIN users a ON a.id=j.assistant_user_id
        LEFT JOIN users c ON c.id=j.created_by_user_id
-       WHERE ${conditions.join(" AND ")} ORDER BY ${sortColumn} ${direction},j.created_at DESC
+       WHERE ${conditions.join(" AND ")} ORDER BY ${sortColumn} ${direction},j.created_at DESC,j.id ASC
        LIMIT ? OFFSET ?`,
       [...values, PAGE_SIZE, (page - 1) * PAGE_SIZE],
     );
@@ -96,10 +96,11 @@ export async function GET(request: Request) {
     // เพื่อให้หน้าเว็บแสดง Serial Number, ชื่ออุปกรณ์ และแผนกได้จากข้อมูลจริง
     const jobRows = jobs as Record<string, unknown>[];
     const jobIds = jobRows.map((job) => String(job.id));
-    const itemsByJob = new Map<string, { itemName: unknown; serialNumber: unknown; department: unknown }[]>();
+    const itemsByJob = new Map<string, { id: unknown; itemName: unknown; serialNumber: unknown; department: unknown; assignedUserId: unknown }[]>();
     if (jobIds.length) {
       const [itemRows] = await db.execute(
-        `SELECT job_id AS jobId, item_name AS itemName, serial_number AS serialNumber, department
+        `SELECT id,job_id AS jobId,item_name AS itemName,serial_number AS serialNumber,
+          department,assigned_user_id AS assignedUserId
          FROM install_job_items WHERE job_id IN (${jobIds.map(() => "?").join(",")})
          ORDER BY created_at, id`,
         jobIds,
@@ -107,7 +108,13 @@ export async function GET(request: Request) {
       for (const item of itemRows as Record<string, unknown>[]) {
         const key = String(item.jobId);
         if (!itemsByJob.has(key)) itemsByJob.set(key, []);
-        itemsByJob.get(key)!.push({ itemName: item.itemName, serialNumber: item.serialNumber, department: item.department });
+        itemsByJob.get(key)!.push({
+          id: item.id,
+          itemName: item.itemName,
+          serialNumber: item.serialNumber,
+          department: item.department,
+          assignedUserId: item.assignedUserId
+        });
       }
     }
     for (const job of jobRows) {
@@ -123,6 +130,21 @@ export async function GET(request: Request) {
       statusCounts,
     });
   } catch (error) {
+    const detail = error instanceof Error
+      ? error as Error & {
+          code?: string;
+          errno?: number;
+          sqlState?: string;
+        }
+      : undefined;
+
+    console.error("[api/jobs][GET]", {
+      name: detail?.name ?? "UnknownError",
+      code: detail?.code ?? null,
+      errno: detail?.errno ?? null,
+      sqlState: detail?.sqlState ?? null,
+    });
+
     return apiError(error);
   }
 }
@@ -175,6 +197,7 @@ export async function POST(request: Request) {
     });
     if (items.some((item) => item === null)) return NextResponse.json({ error: "กรุณาตรวจชื่ออุปกรณ์ Serial Number และแผนก" }, { status: 400 });
     const validItems = items as { itemName: string; serialNumber: string | null; department: string | null; assignedUserId: string | null }[];
+    if (validItems.some((item) => item.assignedUserId)) await requirePermission(user.id, "jobs.assign_supervisor");
     const serials = validItems.map((item) => item.serialNumber?.toLowerCase()).filter((value): value is string => Boolean(value));
     if (new Set(serials).size !== serials.length) return NextResponse.json({ error: "Serial Number ซ้ำกันในงานเดียวกัน" }, { status: 400 });
 

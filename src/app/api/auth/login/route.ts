@@ -3,12 +3,14 @@
 import { NextResponse } from "next/server";
 import { createSession, verifyPassword } from "@/lib/auth";
 import { getDatabase } from "@/lib/db";
-import { clearFailedAttempts, getRateLimitKey, isRateLimited, recordFailedAttempt } from "@/lib/rate-limit";
+import { getRateLimitKey, getTrustedVercelClientIp, runLoginAttempt } from "@/lib/rate-limit";
 import { readJsonObject } from "@/lib/request";
 import { setCsrfCookie, validateCsrfToken, generateCsrfToken } from "@/lib/csrf";
 
 const MAX_LOGIN_ATTEMPTS = 5;
+const MAX_IP_LOGIN_ATTEMPTS = 20;
 const LOCK_MINUTES = 15;
+const DUMMY_PASSWORD_HASH = `scrypt$${"0".repeat(32)}$${"0".repeat(128)}`;
 
 export async function POST(request: Request) {
   let stage = "parse_request";
@@ -34,32 +36,59 @@ export async function POST(request: Request) {
     if (process.env.NODE_ENV === "production" && (!process.env.AUTH_SECRET || process.env.AUTH_SECRET.length < 32)) {
       throw new Error("AUTH_SECRET_NOT_CONFIGURED");
     }
-    const db = getDatabase();
-    const key = getRateLimitKey(request, "login", identifier);
-    if (await isRateLimited(key)) {
+    const vercelProduction = process.env.VERCEL === "1" && process.env.NODE_ENV === "production";
+    const clientIp = getTrustedVercelClientIp(request);
+    if (vercelProduction && !clientIp) {
+      return NextResponse.json({ error: "ระบบยืนยันตัวตนยังไม่พร้อมใช้งาน" }, { status: 503 });
+    }
+
+    const [identityRows] = await getDatabase().execute(
+      "SELECT id FROM users WHERE (username=? OR email=?) AND is_active=1 LIMIT 1",
+      [identifier, identifier],
+    );
+    const candidate = (identityRows as { id: string }[])[0];
+    // Unknown identifiers must not create one persistent limiter row per guess.
+    const accountKey = candidate
+      ? getRateLimitKey("login", candidate.id)
+      : clientIp
+        ? null
+        : getRateLimitKey("login-unknown", "shared");
+    const limits = [
+      ...(accountKey ? [{ key: accountKey, maxAttempts: MAX_LOGIN_ATTEMPTS, clearOnSuccess: true }] : []),
+      ...(clientIp
+        ? [{ key: getRateLimitKey("login-ip", clientIp), maxAttempts: MAX_IP_LOGIN_ATTEMPTS }]
+        : []),
+    ];
+    stage = "password_verification";
+    const result = await runLoginAttempt(limits, async (connection) => {
+      const [rows] = await connection.execute(
+        `SELECT u.id,u.password_hash FROM users u JOIN roles r ON r.id=u.role_id
+         WHERE (u.username=? OR u.email=?) AND u.is_active=1 AND r.is_active=1 LIMIT 1`,
+        [identifier, identifier],
+      );
+      const user = (rows as { id: string; password_hash: string }[])[0];
+      const passwordMatches = await verifyPassword(password, user?.password_hash ?? DUMMY_PASSWORD_HASH);
+      return user && passwordMatches ? user : null;
+    });
+    if (result.status === "limited") {
+      if (accountKey && result.limitKeys.includes(accountKey)) {
+        return NextResponse.json({ error: "ชื่อผู้ใช้หรือรหัสผ่านไม่ถูกต้อง" }, { status: 401 });
+      }
       return NextResponse.json(
         { error: "ลองเข้าสู่ระบบหลายครั้งเกินไป กรุณารอ 15 นาที" },
         { status: 429, headers: { "Retry-After": String(LOCK_MINUTES * 60) } },
       );
     }
-
-    const [rows] = await db.execute(
-      `SELECT u.id,u.password_hash FROM users u JOIN roles r ON r.id=u.role_id
-       WHERE (u.username=? OR u.email=?) AND u.is_active=1 AND r.is_active=1 LIMIT 1`,
-      [identifier, identifier],
-    );
-    const user = (rows as { id: string; password_hash: string }[])[0];
-    stage = "password_verification";
-    if (!user || !(await verifyPassword(password, user.password_hash))) {
-      await recordFailedAttempt(key, MAX_LOGIN_ATTEMPTS);
+    if (result.status === "invalid") {
       return NextResponse.json({ error: "ชื่อผู้ใช้หรือรหัสผ่านไม่ถูกต้อง" }, { status: 401 });
     }
 
-    await clearFailedAttempts(key);
+    const user = result.value;
+    const db = getDatabase();
     stage = "update_last_login";
     await db.execute("UPDATE users SET last_login_at=UTC_TIMESTAMP(3) WHERE id=?", [user.id]);
     stage = "create_session";
-    await createSession(user.id);
+    await createSession(user.id, body.remember === true);
     await setCsrfCookie(generateCsrfToken());
     return NextResponse.json({ ok: true });
   } catch (error: unknown) {

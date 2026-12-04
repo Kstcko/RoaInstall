@@ -1,26 +1,21 @@
 const TaskStore = (() => {
-  const endpoint = 'api/tasks.php';
   let initialization;
   let permissions = {};
+  let trashLoading;
 
   // ส่งคำขอ JSON ไปยัง Task API พร้อม session cookie
   async function request(action, data = {}) {
     let response;
     try {
-      response = await fetch(endpoint, {
-        method: 'POST',
-        credentials: 'same-origin',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ action, ...data })
-      });
-    } catch (error) {
+      response = await AppApi.tasks(action, data);
+    } catch {
       throw new Error('เชื่อมต่อระบบงานไม่ได้ กรุณาตรวจสอบเซิร์ฟเวอร์และลองใหม่');
     }
 
     let result;
     try {
       result = await response.json();
-    } catch (error) {
+    } catch {
       throw new Error('เซิร์ฟเวอร์ส่งข้อมูลไม่ถูกต้อง กรุณาติดต่อผู้ดูแลระบบ');
     }
     if (!response.ok) {
@@ -59,12 +54,24 @@ const TaskStore = (() => {
 
   // โหลดงานในถังขยะ
   async function getTrash() {
-    await initialize();
-    const result = await request('trash');
-    if (!Array.isArray(result.tasks)) {
-      throw new Error('ข้อมูลถังขยะจากเซิร์ฟเวอร์ไม่ถูกต้อง');
+    if (!trashLoading) {
+      const pending = (async () => {
+        await initialize();
+        const result = await request('trash');
+        if (!Array.isArray(result.tasks)) {
+          throw new Error('ข้อมูลถังขยะจากเซิร์ฟเวอร์ไม่ถูกต้อง');
+        }
+        return result.tasks;
+      })();
+      trashLoading = pending;
     }
-    return result.tasks;
+
+    const pending = trashLoading;
+    try {
+      return await pending;
+    } finally {
+      if (trashLoading === pending) trashLoading = null;
+    }
   }
 
   // โหลดรายชื่อช่างที่เลือกเป็นผู้รับผิดชอบได้
@@ -139,6 +146,12 @@ const TaskStore = (() => {
     await request('restore', { id });
   }
 
+  // ลบงานถาวรเมื่อพ้นระยะเวลากู้คืนและมีสิทธิ์ที่กำหนด
+  async function permanentDelete(id) {
+    await initialize();
+    await request('permanentDelete', { id });
+  }
+
   // กำหนดช่างผู้รับผิดชอบให้กับงาน
   async function assignTechnician(id, technicianId) {
     await initialize();
@@ -166,6 +179,15 @@ const TaskStore = (() => {
       username: credentials.username,
       password: credentials.password
     });
+  }
+
+  async function getStatusHistory(id) {
+    await initialize();
+    const result = await request('statusHistory', { id });
+    if (!Array.isArray(result.history)) {
+      throw new Error('ข้อมูลประวัติสถานะจากเซิร์ฟเวอร์ไม่ถูกต้อง');
+    }
+    return result.history;
   }
 
   // โหลดรายการแจ้งเตือนและจำนวนที่ยังไม่ได้อ่าน
@@ -199,9 +221,11 @@ const TaskStore = (() => {
     bulkUpdate,
     bulkDelete,
     restore,
+    permanentDelete,
     assignTechnician,
     assignAssistant,
     remove,
-    updateStatus
+    updateStatus,
+    getStatusHistory
   };
 })();

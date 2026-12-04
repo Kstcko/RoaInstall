@@ -2,21 +2,17 @@
    NEXORA — UI Interactions (Vanilla JS)
    ===================================================== */
 
-document.addEventListener('DOMContentLoaded', function () {
+document.addEventListener('DOMContentLoaded', async function () {
 
-  if (!AppAuth.requireProtectedPage()) return;
+  if (!await AppAuth.requireProtectedPage()) return;
 
   // ผูกส่วนบัญชีผู้ใช้กับข้อมูลจาก session และปุ่มหน้าเว็บ
   const setupAccount = () => {
     const roleLabels = {
       admin: 'Admin',
-      accounting: 'แผนกบัญชี',
-      sales: 'แผนกขาย',
-      technician: 'ช่าง',
+      store: 'Store',
+      user: 'User',
       head_technician: 'หัวหน้าช่าง',
-      intern: 'นักศึกษาฝึกงาน',
-      executive: 'ผู้บริหาร',
-      developer: 'Developer'
     };
     const accountName = document.getElementById('accountName');
     const accountRole = document.getElementById('accountRole');
@@ -204,8 +200,6 @@ document.addEventListener('DOMContentLoaded', function () {
 
   /* จัดการข้อมูลงานผ่าน TaskStore */
   let tasksCache = [];
-  // คืนรายการงานที่เก็บไว้ใน cache ของหน้า
-  const getTasks = () => tasksCache;
   // โหลดงานใหม่จาก API แล้วแทนที่ค่า cache
   const refreshTasks = async () => {
     tasksCache = await TaskStore.getAll();
@@ -503,9 +497,7 @@ document.addEventListener('DOMContentLoaded', function () {
         options.push(`<option value="legacy" selected>${escapeText(currentName)} (เดิม)</option>`);
       }
       options.push(...users.map(user => {
-        const roleLabel = user.role === 'head_technician'
-          ? ' (หัวหน้าช่าง)'
-          : user.role === 'intern' ? ' (นักศึกษาฝึกงาน)' : '';
+        const roleLabel = user.role === 'head_technician' ? ' (หัวหน้าช่าง)' : '';
         return `<option value="${escapeText(user.id)}" ${selected?.id === user.id ? 'selected' : ''}>${escapeText(user.name)}${roleLabel}</option>`;
       }));
       return options.join('');
@@ -834,11 +826,16 @@ document.addEventListener('DOMContentLoaded', function () {
               <td>${escapeText(task.detail || '-')}</td>
               <td>${escapeText(formatTrashDate(task.deletedAt))}</td>
               <td>${escapeText(formatTrashDate(task.expiresAt))}</td>
-              <td><button class="s-restore" type="button" data-restore-task="${escapeText(task.id)}"><i class="bi bi-arrow-counterclockwise"></i> กู้คืน</button></td>
+              <td>
+                <button class="s-restore" type="button" data-restore-task="${escapeText(task.id)}"><i class="bi bi-arrow-counterclockwise"></i> กู้คืน</button>
+                ${TaskStore.hasPermission('trash.permanent_delete') && task.permanentDeleteAllowed
+                  ? `<button class="s-restore" type="button" data-permanent-delete-task="${escapeText(task.id)}"><i class="bi bi-trash3"></i> ลบถาวร</button>`
+                  : ''}
+              </td>
             </tr>
           `).join('')
         : '<tr><td colspan="6" class="s-trash-empty">ไม่มีงานในถังขยะ</td></tr>';
-      if (summary) summary.textContent = `มีงานในถังขยะ ${tasks.length} รายการ • ลบถาวรอัตโนมัติเมื่อครบ 30 วัน`;
+      if (summary) summary.textContent = `มีงานในถังขยะ ${tasks.length} รายการ • ลบถาวรได้หลังครบ 30 วัน`;
       if (count) {
         count.textContent = String(tasks.length);
         count.hidden = tasks.length === 0;
@@ -869,6 +866,27 @@ document.addEventListener('DOMContentLoaded', function () {
       showTasks();
     });
     trashList.addEventListener('click', async event => {
+      const permanentDeleteButton = event.target.closest('[data-permanent-delete-task]');
+      if (permanentDeleteButton) {
+        const jobId = permanentDeleteButton.dataset.permanentDeleteTask;
+        if (!await AppDialogs.confirm('การลบถาวรไม่สามารถกู้คืนได้ ต้องการดำเนินการหรือไม่?', {
+          title: 'ยืนยันลบงานถาวร',
+          tone: 'danger',
+          confirmText: 'ลบถาวร'
+        })) return;
+        permanentDeleteButton.disabled = true;
+        try {
+          await TaskStore.permanentDelete(jobId);
+          await loadTrash();
+        } catch (error) {
+          await AppDialogs.alert(error.message || 'ลบงานถาวรไม่สำเร็จ', {
+            title: 'ลบงานถาวรไม่สำเร็จ',
+            tone: 'danger'
+          });
+          permanentDeleteButton.disabled = false;
+        }
+        return;
+      }
       const button = event.target.closest('[data-restore-task]');
       if (!button) return;
       button.disabled = true;
@@ -922,17 +940,19 @@ document.addEventListener('DOMContentLoaded', function () {
     if (!taskList) return;
 
     let tasks;
-    let technicians;
-    let assistants;
+    let technicians = [];
+    let assistants = [];
     try {
-      [tasks, technicians, assistants] = await Promise.all([refreshTasks(), getTechnicians(), getAssistants()]);
+      tasks = await refreshTasks();
+      const canAssign = TaskStore.hasPermission('tasks.assign');
+      if (canAssign) [technicians, assistants] = await Promise.all([getTechnicians(), getAssistants()]);
     } catch (error) {
       showTaskError(error);
       return;
     }
     const existingTaskIds = new Set(tasks.map(task => String(task.id)));
     const trashLink = document.getElementById('trashLink');
-    if (trashLink) trashLink.hidden = !TaskStore.hasPermission('tasks.delete');
+    if (trashLink) trashLink.hidden = !TaskStore.hasPermission('trash.view');
     selectedTaskIds.forEach(id => {
       if (!existingTaskIds.has(id)) selectedTaskIds.delete(id);
     });
@@ -1001,9 +1021,7 @@ document.addEventListener('DOMContentLoaded', function () {
                   ? `<option value="legacy" selected>${escapeText(task.installationAssistant)} (เดิม)</option>`
                   : ''}
                 ${assistants.map(assistant => {
-                  const roleLabel = assistant.role === 'head_technician'
-                    ? ' (หัวหน้าช่าง)'
-                    : assistant.role === 'intern' ? ' (นักศึกษาฝึกงาน)' : '';
+                  const roleLabel = assistant.role === 'head_technician' ? ' (หัวหน้าช่าง)' : '';
                   return `<option value="${escapeText(assistant.id)}" ${assistant.name === task.installationAssistant ? 'selected' : ''}>${escapeText(assistant.name)}${roleLabel}</option>`;
                 }).join('')}
               </select>`
@@ -1018,7 +1036,8 @@ document.addEventListener('DOMContentLoaded', function () {
           </div>
           ${technicianAssigned ? '' : '<small class="status-requirement">มอบหมายช่างก่อนเปลี่ยนสถานะ</small>'}
         </td>
-        <td>${task.status === 'done'
+        <td><button class="s-history-button" type="button" data-job-history="${escapeText(task.id)}">ประวัติ</button>
+          ${task.status === 'done'
           ? '<a class="s-report-link" href="https://forms.office.com/Pages/ResponsePage.aspx?id=2uUTEl7hvEuifzF4LivwD51sBwGMfQNOgirdMyiL2txUQ1FYSDBOSFA4VzY1SlU4TTM3TUhWQVZUTC4u&amp;origin=QRCode">Report <i class="bi bi-box-arrow-up-right"></i></a>'
           : '<span class="s-report-unavailable">-</span>'}</td>
       </tr>
@@ -1277,7 +1296,7 @@ document.addEventListener('DOMContentLoaded', function () {
         }
         if (assistantSelect) {
           assistantSelect.innerHTML = '<option value="">ไม่ระบุ</option>'
-            + assistants.map(user => `<option value="${escapeText(user.id)}">${escapeText(user.name)}${user.role === 'intern' ? ' (นักศึกษาฝึกงาน)' : ''}</option>`).join('');
+            + assistants.map(user => `<option value="${escapeText(user.id)}">${escapeText(user.name)}</option>`).join('');
         }
       } catch (error) {
         showTaskError(error);
@@ -1298,7 +1317,9 @@ document.addEventListener('DOMContentLoaded', function () {
         document.getElementById('formTitle').textContent = 'แก้ไขงาน';
         document.getElementById('saveButton').textContent = 'บันทึกการแก้ไข';
         document.getElementById('taskId').value = oldTask.taskId || oldTask.id;
-        document.getElementById('assetIdentifiers').value = oldTask.assetIdentifier || '';
+        document.getElementById('assetIdentifiers').value = Array.isArray(oldTask.items) && oldTask.items.length
+          ? oldTask.items.map(item => item.serialNumber || '').filter(Boolean).join('\n')
+          : oldTask.assetIdentifier || '';
         if (requesterName) requesterName.value = oldTask.department || profileName;
         document.getElementById('date').value = oldTask.date || '';
         if (dueAtInput) {
@@ -1321,16 +1342,13 @@ document.addEventListener('DOMContentLoaded', function () {
         .split(/\r?\n/)
         .map(identifier => identifier.trim())
         .filter(Boolean);
-      if (editId && assetIdentifiers.length > 1) {
-        const message = document.getElementById('taskFormMessage');
-        if (message) message.textContent = 'การแก้ไขงานรองรับหมายเลขเครื่องได้ครั้งละ 1 รายการ';
-        submitButton.disabled = false;
-        return;
-      }
       const task = {
         id: editId,
         taskId: formData.get('taskId'),
         assetIdentifier: assetIdentifiers[0] || '',
+        assetIdentifiers,
+        items: oldTask?.items || [],
+        itemDepartment: oldTask?.itemDepartment || '',
         department: formData.get('department'),
         detail: formData.get('detail'),
         date: formData.get('date'),
@@ -1345,7 +1363,6 @@ document.addEventListener('DOMContentLoaded', function () {
         priority: oldTask?.priority || 'medium',
         createdAt: oldTask?.createdAt || new Date().toISOString()
       };
-      if (!editId) task.assetIdentifiers = assetIdentifiers;
 
       if (editId && !await AppDialogs.confirm('ยืนยันบันทึกการแก้ไขงานนี้หรือไม่?', {
         title: 'ยืนยันแก้ไขงาน',
@@ -1369,11 +1386,66 @@ document.addEventListener('DOMContentLoaded', function () {
     });
   };
 
+  const setupStatusHistory = () => {
+    const taskList = document.getElementById('taskList');
+    const dialog = document.getElementById('statusHistoryDialog');
+    const message = document.getElementById('statusHistoryMessage');
+    const list = document.getElementById('statusHistoryList');
+    const closeButton = document.getElementById('closeStatusHistory');
+    if (!taskList || !dialog || !message || !list || !closeButton) return;
+
+    const closeDialog = () => { dialog.hidden = true; };
+    closeButton.addEventListener('click', closeDialog);
+    dialog.addEventListener('click', event => {
+      if (event.target === dialog) closeDialog();
+    });
+    document.addEventListener('keydown', event => {
+      if (event.key === 'Escape' && !dialog.hidden) closeDialog();
+    });
+    taskList.addEventListener('click', async event => {
+      const button = event.target.closest('[data-job-history]');
+      if (!button) return;
+      const jobId = button.dataset.jobHistory;
+      const jobNumber = button.closest('tr')?.querySelector('td:nth-child(2)')?.textContent.trim() || '';
+      dialog.hidden = false;
+      document.getElementById('statusHistoryTitle').textContent = `ประวัติสถานะงาน ${jobNumber}`;
+      message.textContent = 'กำลังโหลดประวัติ...';
+      list.replaceChildren();
+      button.disabled = true;
+      try {
+        const history = await TaskStore.getStatusHistory(jobId);
+        if (!history.length) {
+          message.textContent = 'ยังไม่มีประวัติสถานะของงานนี้';
+          return;
+        }
+        message.textContent = '';
+        list.innerHTML = history.map(entry => {
+          const nextStatus = statusNames[entry.newStatus] || entry.newStatus || 'ไม่ทราบ';
+          const transition = entry.oldStatus
+            ? `${statusNames[entry.oldStatus] || entry.oldStatus} → ${nextStatus}`
+            : `${nextStatus} (สร้างงาน)`;
+          const rawChangedAt = entry.changedAt;
+          const timestamp = typeof rawChangedAt === 'string' && !/[zZ]|[+-]\d{2}:\d{2}$/.test(rawChangedAt)
+            ? `${rawChangedAt.replace(' ', 'T')}Z`
+            : rawChangedAt;
+          const changedAt = new Date(timestamp);
+          const dateText = Number.isNaN(changedAt.getTime()) ? '-' : changedAt.toLocaleString('th-TH');
+          return `<li><strong>${escapeText(transition)}</strong><span>${escapeText(entry.changedBy || 'ไม่ทราบผู้ใช้')} • ${escapeText(dateText)}</span>${entry.reauthenticated ? '<small>ยืนยันตัวตนแล้ว</small>' : ''}</li>`;
+        }).join('');
+      } catch (error) {
+        message.textContent = error.message || 'โหลดประวัติสถานะไม่สำเร็จ';
+      } finally {
+        button.disabled = false;
+      }
+    });
+  };
+
   setupAccount();
   setupTaskMenu();
   setupTrashView();
   setupInstallControls();
   setupBulkEdit();
+  setupStatusHistory();
   showTasks();
   prepareTaskForm();
   prepareStatusForm();

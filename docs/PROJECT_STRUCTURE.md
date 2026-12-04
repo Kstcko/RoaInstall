@@ -1,20 +1,20 @@
 # RoaInstall Project Structure
 
-RoaInstall serves an original HTML/CSS/JavaScript frontend through a Next.js backend, with TiDB Cloud as the database. This document describes the current repository layout and how the pieces fit together.
+RoaInstall is a Next.js application using TiDB Cloud through server-side Route Handlers. The original HTML/CSS/JavaScript frontend served by Next.js lives in `public/`. Legacy sources and Kilo-specific plans are stored outside the repository in the local archive at `C:\RoaInstall-External\`.
 
 ## Architecture
 
 - **Frontend (actual website):** the nine original HTML pages, their CSS, and their browser JavaScript. The pages served to users live in `public/` and are reached through Next.js `rewrites()` in `next.config.ts`:
   - `/` → `/index.html`
   - `/login` → `/Login.html`
-  - `/register` → `/register.html` (Register.html)
+  - `/register` → `/Register.html`
   - `/profile` → `/Profile.html`
   - `/report` → `/Report.html`
   - `/reset-password` → `/ResetPassword.html`
   - `/install` and `/services` → `/services.html`
   - `/staff` → `/Staff.html`
   - `/install/new` and `/work` → `/Work.html`
-- **API Compatibility Layer:** `public/js/api-compat.js` adapts the original browser code to the Next.js API (adds CSRF headers, same-origin credentials, and maps legacy calls to API routes). It is loaded by every served page.
+- **API Compatibility Layer:** `public/js/api-compat.js` adapts the functional browser pages to the Next.js API (adds CSRF headers, same-origin credentials, and maps legacy calls to API routes). The registration page is informational and does not call an API.
 - **Backend:** Next.js App Router route handlers under `src/app/api/`, plus shared server utilities in `src/lib/`.
 - **Database:** TiDB Cloud, accessed through `src/lib/db.ts` using a single `DATABASE_URL`.
 
@@ -29,22 +29,23 @@ RoaInstall serves an original HTML/CSS/JavaScript frontend through a Next.js bac
 │   │   ├── globals.css          # App-wide base styles
 │   │   └── legacy-*.css         # Legacy styles imported by the root layout
 │   └── lib/                     # db, auth, permissions, csrf, rate-limit, audit, email, request helpers
-├── migrations/                  # Ordered SQL migrations (001–009)
+├── migrations/                  # Ordered SQL migrations (001–013)
 ├── scripts/                     # Operational scripts (create-admin.mjs)
 ├── public/                      # Served frontend: 9 HTML pages + css/ + js/ (includes api-compat.js)
-├── api/                         # Legacy PHP API (preserved for XAMPP callers)
-├── assets/                      # Legacy static assets
-├── css/                         # Original legacy CSS (source/reference)
-├── data/                        # Legacy runtime data (not committed)
-├── js/                          # Original legacy browser JavaScript (source/reference)
-├── *.html                       # Original legacy pages (source/reference)
+├── data/                        # Local protected data; user data and backups are not source files
 ├── docs/PROJECT_STRUCTURE.md    # This document
-├── .kilo/plans/                 # Kilo task plans (not source code)
+├── AGENTS.md                    # Repository guidance retained for Copilot/agent tooling
 ├── next.config.ts               # Next.js config and HTML rewrites
 ├── package.json                 # Scripts and dependencies
 ├── tsconfig.json                # TypeScript config
 └── .env.example                 # Placeholder env names only; never put secrets here
 ```
+
+External archive locations on this workstation:
+
+- Legacy sources: `C:\RoaInstall-External\legacy\`
+- Kilo-specific plans and metadata: `C:\RoaInstall-External\development-tools\kilo\`
+- The archive is outside Git and is not required by Next.js Runtime, Build, Tests, or Vercel.
 
 ## Conventions
 
@@ -56,17 +57,19 @@ RoaInstall serves an original HTML/CSS/JavaScript frontend through a Next.js bac
 | SQL migration | `migrations/` with the next sequence number |
 | Local maintenance script | `scripts/` |
 | Served frontend page/asset | `public/` (HTML, `public/css`, `public/js`) |
-| Legacy PHP endpoint | `api/` (keep compatibility paths) |
-| Legacy HTML/CSS/JS/assets | Keep in their existing root paths |
+| Repository development guidance | `AGENTS.md` |
+| Legacy source archive | `C:\RoaInstall-External\legacy\` (not part of the application) |
+| Kilo plans archive | `C:\RoaInstall-External\development-tools\kilo\` |
 
 ## Database
 
-- Schema is defined by ordered migrations in `migrations/` (001–009). Migrations are applied manually after reviewing the target TiDB database.
-- `site_settings` (key/value store, e.g. `developer_visible_to_admins`) and the `users.avatar` / `users.avatar_style` columns are created by migration 009.
+- Schema is defined by ordered migrations in `migrations/` (001–013). Migrations are applied manually after reviewing the target TiDB database.
+- `site_settings` (key/value store, e.g. `developer_visible_to_admins`) and the `users.avatar` / `users.avatar_style` columns are created by migration 009. Migration 012 expands `users.avatar` to `MEDIUMTEXT`; migration 013 tracks announcement reads without duplicating inbox notifications.
 - Runtime code must not create or alter schema; schema changes belong in migrations.
 
 ## Safety notes
 
 - `.env`, `.env.local`, database dumps, and runtime files under `data/` are not source files; do not expose or move them into Git.
 - Do not apply migrations to Production, and do not commit, push, or deploy without explicit authorization.
-- The original HTML frontend must not be converted to JSX or redesigned. Preserve the HTML/CSS/JavaScript behavior and the API Compatibility Layer.
+- The HTML frontend in `public/` is part of the current application. Do not convert it to JSX or redesign it; preserve its behavior and the API Compatibility Layer.
+- Root Legacy sources and Kilo plans are archived outside the repository and must not be treated as Next.js runtime dependencies.

@@ -16,7 +16,8 @@ document.addEventListener('DOMContentLoaded', () => {
     recoveryMessage.textContent = '';
     recoveryMessage.classList.remove('show', 'a-reset-msg');
     forgotPasswordDialog.hidden = false;
-    document.getElementById('recoveryEmail').value = document.getElementById('email').value;
+    const identifier = document.getElementById('email').value;
+    document.getElementById('recoveryEmail').value = identifier.includes('@') ? identifier : '';
     document.getElementById('recoveryEmail').focus();
   });
   document.getElementById('cancelPasswordReset').addEventListener('click', () => {
@@ -34,13 +35,8 @@ document.addEventListener('DOMContentLoaded', () => {
     const submitButton = forgotPasswordForm.querySelector('[type="submit"]');
     submitButton.disabled = true;
     try {
-      const response = await fetch('api/users.php', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          action: 'requestPasswordReset',
-          email: document.getElementById('recoveryEmail').value
-        })
+      const response = await AppApi.users('requestPasswordReset', {
+        email: document.getElementById('recoveryEmail').value
       });
       const result = await response.json();
       if (!response.ok) throw new Error(result.message || 'ส่งคำขอกู้คืนรหัสผ่านไม่สำเร็จ');
@@ -68,20 +64,15 @@ document.addEventListener('DOMContentLoaded', () => {
     submitButton.disabled = true;
 
     try {
-      const response = await fetch('api/users.php', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          action: 'login',
-          email: formData.get('email'),
-          password: formData.get('password'),
-          remember: formData.get('remember') === 'on'
-        })
+      const response = await AppApi.users('login', {
+        email: formData.get('email'),
+        password: formData.get('password'),
+        remember: formData.get('remember') === 'on'
       });
       const result = await response.json();
 
       if (!response.ok) {
-        loginError.textContent = result.message || result.error || 'อีเมลหรือรหัสผ่านไม่ถูกต้อง';
+        loginError.textContent = result.message || result.error || 'ชื่อผู้ใช้หรือรหัสผ่านไม่ถูกต้อง';
         loginError.classList.add('show');
         return;
       }
@@ -93,7 +84,7 @@ document.addEventListener('DOMContentLoaded', () => {
       const status = error && error.status;
       let message;
       if (status === 401) {
-        message = 'อีเมลหรือรหัสผ่านไม่ถูกต้อง';
+        message = 'ชื่อผู้ใช้หรือรหัสผ่านไม่ถูกต้อง';
       } else if (status === 403) {
         message = (error.result && (error.result.message || error.result.error)) || 'ไม่มีสิทธิ์หรือหมดอายุ กรุณาเข้าสู่ระบบใหม่';
       } else if (status === 429) {

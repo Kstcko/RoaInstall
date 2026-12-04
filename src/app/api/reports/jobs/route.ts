@@ -46,7 +46,7 @@ export async function GET(request: Request) {
           s.display_name AS supervisor,a.display_name AS assistant,
           j.job_created_date AS createdDate,j.delivery_date AS deliveryDate,j.status
          FROM install_jobs j
-         JOIN users s ON s.id=j.supervisor_user_id LEFT JOIN users a ON a.id=j.assistant_user_id
+         LEFT JOIN users s ON s.id=j.supervisor_user_id LEFT JOIN users a ON a.id=j.assistant_user_id
          WHERE ${conditions.join(" AND ")} ORDER BY j.job_created_date DESC,j.created_at DESC LIMIT 1000`,
         values,
       ),
@@ -56,7 +56,7 @@ export async function GET(request: Request) {
     ]);
     const summary = (rows as Record<string, number | string | null>[])[0];
     const total = Number(summary.total || 0);
-    const reportJobs = jobRows as { id: string; jobNumber: string; jobName: string | null; supervisor: string; assistant: string | null; createdDate: string; deliveryDate: string; status: string }[];
+    const reportJobs = jobRows as { id: string; jobNumber: string; jobName: string | null; supervisor: string | null; assistant: string | null; createdDate: string; deliveryDate: string; status: string }[];
     const itemsByJob = new Map<string, { itemNames: string; serialNumbers: string; departments: string }>();
     if (reportJobs.length) {
       const [itemRows] = await db.execute(

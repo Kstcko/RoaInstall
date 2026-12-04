@@ -3,20 +3,15 @@ const SiteUpdates = (() => {
   async function request(action, data = {}) {
     let response;
     try {
-      response = await fetch('api/site_updates.php', {
-        method: 'POST',
-        credentials: 'same-origin',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ action, ...data })
-      });
-    } catch (error) {
+      response = await AppApi.siteUpdates(action, data);
+    } catch {
       throw new Error('เชื่อมต่อระบบประกาศอัปเดตไม่ได้ กรุณาตรวจสอบเซิร์ฟเวอร์');
     }
 
     let result;
     try {
       result = await response.json();
-    } catch (error) {
+    } catch {
       throw new Error('เซิร์ฟเวอร์ส่งข้อมูลประกาศไม่ถูกต้อง');
     }
     if (!response.ok) {

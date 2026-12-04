@@ -21,8 +21,8 @@ export async function POST(request: Request) {
     try {
       await connection.beginTransaction();
       await connection.execute(
-        `INSERT IGNORE INTO user_notifications (id, user_id, title, body, href, read_at)
-         SELECT UUID(), ?, title, body, href, UTC_TIMESTAMP(3)
+        `INSERT IGNORE INTO site_update_reads (user_id, site_update_id)
+         SELECT ?, id
          FROM site_updates WHERE is_published = 1`,
         [user.id],
       );

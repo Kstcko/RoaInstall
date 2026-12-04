@@ -8,6 +8,7 @@ export async function GET() {
   try {
     const user = await getCurrentUser();
     if (!user) return NextResponse.json({ error: "กรุณาเข้าสู่ระบบ" }, { status: 401 });
+    if (user.role !== "admin") return NextResponse.json({ error: "เฉพาะผู้ดูแลระบบเท่านั้นที่ดูประกาศร่างได้" }, { status: 403 });
     await requirePermission(user.id, "users.manage");
 
     const db = getDatabase();

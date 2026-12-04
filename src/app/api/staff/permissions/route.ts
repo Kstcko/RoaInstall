@@ -61,10 +61,18 @@ export async function PATCH(request: Request) {
         await connection.rollback();
         return NextResponse.json({ error: "พบ Permission ที่ไม่มีอยู่หรือมีข้อมูลซ้ำ" }, { status: 400 });
       }
-    if (body.roleCode === "head_technician" && (!allowedCodes.has("jobs.view") || !allowedCodes.has("jobs.assign_supervisor"))) {
-      await connection.rollback();
-      return NextResponse.json({ error: "หัวหน้าช่างต้องมีสิทธิ์ดูงานและมอบหมายผู้รับผิดชอบตาม workflow" }, { status: 409 });
-    }
+      if (body.roleCode !== "admin" && allowedCodes.has("users.manage")) {
+        await connection.rollback();
+        return NextResponse.json({ error: "สิทธิ์จัดการบัญชีสงวนไว้สำหรับ Admin" }, { status: 409 });
+      }
+      if (body.roleCode !== "head_technician" && allowedCodes.has("jobs.assign_supervisor")) {
+        await connection.rollback();
+        return NextResponse.json({ error: "สิทธิ์มอบหมายหัวหน้าช่างสงวนไว้สำหรับ Head Technician" }, { status: 409 });
+      }
+      if (body.roleCode === "head_technician" && (!allowedCodes.has("jobs.view") || !allowedCodes.has("jobs.assign_supervisor"))) {
+        await connection.rollback();
+        return NextResponse.json({ error: "หัวหน้าช่างต้องมีสิทธิ์ดูงานและมอบหมายผู้รับผิดชอบตาม workflow" }, { status: 409 });
+      }
       for (const permission of available) {
         await connection.execute(
           `INSERT INTO role_permissions (role_id,permission_id,allowed) VALUES (?,?,?)

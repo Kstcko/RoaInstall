@@ -9,6 +9,19 @@ import { getDatabase } from "./db";
 const scrypt = promisify(scryptCallback);
 const COOKIE_NAME = "roainstall_session";
 const SCRYPT_KEY_LENGTH = 64;
+const DEFAULT_SESSION_TTL_HOURS = 24;
+const MAX_SESSION_TTL_HOURS = 168;
+const REMEMBER_SESSION_TTL_HOURS = MAX_SESSION_TTL_HOURS;
+
+function sessionCookieOptions(maxAge: number) {
+  return {
+    httpOnly: true,
+    secure: process.env.NODE_ENV === "production",
+    sameSite: "lax" as const,
+    path: "/",
+    maxAge,
+  };
+}
 
 export type AuthUser = {
   id: string;
@@ -35,25 +48,26 @@ export async function verifyPassword(password: string, encoded: string): Promise
   return timingSafeEqual(actual, Buffer.from(digest, "hex"));
 }
 
-export async function createSession(userId: string): Promise<void> {
+export async function createSession(userId: string, rememberMe = false): Promise<void> {
   const raw = randomBytes(32).toString("base64url");
   const tokenHash = createHash("sha256").update(raw).digest("hex");
-  const configuredHours = Number(process.env.SESSION_TTL_HOURS || 24);
+  const configuredHours = Number(process.env.SESSION_TTL_HOURS || DEFAULT_SESSION_TTL_HOURS);
   if (!Number.isFinite(configuredHours)) throw new Error("SESSION_TTL_HOURS_INVALID");
-  const hours = Math.min(168, Math.max(1, Math.floor(configuredHours)));
+  const requestedHours = rememberMe ? REMEMBER_SESSION_TTL_HOURS : Math.floor(configuredHours);
+  const hours = Math.min(MAX_SESSION_TTL_HOURS, Math.max(1, requestedHours));
   await getDatabase().execute(
     "INSERT INTO auth_sessions (id,user_id,token_hash,expires_at) VALUES (?,?,?,DATE_ADD(UTC_TIMESTAMP(3), INTERVAL ? HOUR))",
     [randomUUID(), userId, tokenHash, hours],
   );
-  (await cookies()).set(COOKIE_NAME, raw, {
-    httpOnly: true,
-    secure: process.env.NODE_ENV === "production",
-    sameSite: "lax",
-    path: "/",
-    maxAge: hours * 60 * 60,
-  });
+  (await cookies()).set(COOKIE_NAME, raw, sessionCookieOptions(hours * 60 * 60));
 }
 
+async function clearSessionCookie(): Promise<void> {
+  (await cookies()).set(COOKIE_NAME, "", {
+    ...sessionCookieOptions(0),
+    expires: new Date(0),
+  });
+}
 
 export async function getCurrentUser(): Promise<AuthUser | null> {
   const raw = (await cookies()).get(COOKIE_NAME)?.value;
@@ -103,9 +117,12 @@ export async function getCurrentUser(): Promise<AuthUser | null> {
 export async function destroySession(): Promise<void> {
   const cookieStore = await cookies();
   const raw = cookieStore.get(COOKIE_NAME)?.value;
-  if (raw) {
-    const hash = createHash("sha256").update(raw).digest("hex");
-    await getDatabase().execute("UPDATE auth_sessions SET revoked_at=UTC_TIMESTAMP(3) WHERE token_hash=?", [hash]);
+  try {
+    if (raw) {
+      const hash = createHash("sha256").update(raw).digest("hex");
+      await getDatabase().execute("UPDATE auth_sessions SET revoked_at=UTC_TIMESTAMP(3) WHERE token_hash=?", [hash]);
+    }
+  } finally {
+    await clearSessionCookie();
   }
-  cookieStore.delete(COOKIE_NAME);
 }

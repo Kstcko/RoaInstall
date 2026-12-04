@@ -11,11 +11,13 @@ export async function GET() {
     if (!user) return NextResponse.json({ error: "กรุณาเข้าสู่ระบบ" }, { status: 401 });
     const [rows] = await getDatabase().execute(
       `SELECT id,title,body,href,created_at AS createdAt,read_at AS readAt
-       FROM user_notifications WHERE user_id=? ORDER BY created_at DESC LIMIT 50`,
+       FROM user_notifications
+       WHERE user_id=? AND title<>'ประกาศใหม่จากผู้ดูแลระบบ'
+       ORDER BY created_at DESC LIMIT 50`,
       [user.id],
     );
     const [counts] = await getDatabase().execute(
-      "SELECT COUNT(*) AS unread FROM user_notifications WHERE user_id=? AND read_at IS NULL",
+      "SELECT COUNT(*) AS unread FROM user_notifications WHERE user_id=? AND read_at IS NULL AND title<>'ประกาศใหม่จากผู้ดูแลระบบ'",
       [user.id],
     );
     return NextResponse.json({ notifications: rows, unread: Number((counts as { unread: number }[])[0]?.unread || 0) });

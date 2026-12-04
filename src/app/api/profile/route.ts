@@ -7,6 +7,9 @@ import { writeAuditLog } from "@/lib/audit";
 import { validateCsrfToken } from "@/lib/csrf";
 import { clearFailedAttempts, getRateLimitKey, isRateLimited, recordFailedAttempt } from "@/lib/rate-limit";
 
+const AVATAR_LIMIT = 2 * 1024 * 1024;
+const AVATAR_BASE64_LIMIT = 4 * Math.ceil(AVATAR_LIMIT / 3);
+
 async function updateProfile(request: Request) {
   try {
     const actor = await getCurrentUser();
@@ -29,8 +32,15 @@ async function updateProfile(request: Request) {
     if (!displayName || displayName.length > 160 || (passwordChange && (!currentPassword || newPassword.length < 12 || newPassword.length > 256))) {
       return NextResponse.json({ error: "กรุณาตรวจสอบชื่อที่แสดงและรหัสผ่าน (รหัสผ่านใหม่อย่างน้อย 12 ตัวอักษร)" }, { status: 400 });
     }
-    if (avatar && avatar.length > 500000) {
-      return NextResponse.json({ error: "รูปภาพมีขนาดใหญ่เกินไป" }, { status: 400 });
+    if (avatar !== undefined) {
+      const match = /^data:image\/(?:jpeg|png|webp|gif);base64,([A-Za-z0-9+/]+={0,2})$/.exec(avatar);
+      if (!match || match[1].length > AVATAR_BASE64_LIMIT) {
+        return NextResponse.json({ error: "รูปภาพไม่ถูกต้องหรือมีขนาดใหญ่เกินไป" }, { status: 400 });
+      }
+      const avatarBytes = Buffer.from(match[1], "base64");
+      if (avatarBytes.byteLength > AVATAR_LIMIT || avatarBytes.toString("base64") !== match[1]) {
+        return NextResponse.json({ error: "รูปภาพไม่ถูกต้องหรือมีขนาดใหญ่เกินไป" }, { status: 400 });
+      }
     }
 
     const db = getDatabase();
@@ -45,7 +55,7 @@ async function updateProfile(request: Request) {
       }
       if (passwordChange) {
         // จำกัดจำนวนครั้งที่ทายรหัสผ่านปัจจุบัน เพื่อกันการทายซ้ำ ๆ
-        const rateKey = getRateLimitKey(request, "profile-password", actor.id);
+        const rateKey = getRateLimitKey("profile-password", actor.id);
         if (await isRateLimited(rateKey)) {
           await connection.rollback();
           return NextResponse.json({ error: "ทายรหัสผ่านผิดหลายครั้ง กรุณารอ 15 นาทีแล้วลองใหม่" }, { status: 429, headers: { "Retry-After": "900" } });

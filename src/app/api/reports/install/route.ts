@@ -48,7 +48,7 @@ export async function GET() {
         s.display_name AS supervisor,a.display_name AS assistant,
         GROUP_CONCAT(DISTINCT NULLIF(i.serial_number,'') ORDER BY i.serial_number SEPARATOR ', ') AS serialNumbers,
         GROUP_CONCAT(DISTINCT NULLIF(i.department,'') ORDER BY i.department SEPARATOR ', ') AS departments
-       FROM install_jobs j JOIN users s ON s.id=j.supervisor_user_id
+       FROM install_jobs j LEFT JOIN users s ON s.id=j.supervisor_user_id
        LEFT JOIN users a ON a.id=j.assistant_user_id
        LEFT JOIN install_job_items i ON i.job_id=j.id
        LEFT JOIN install_reports r ON r.job_id=j.id
@@ -97,13 +97,12 @@ export async function POST(request: Request) {
     await connection.beginTransaction();
     const [rows] = await connection.execute(
       `SELECT j.job_number AS jobNumber,j.status,j.deleted_at AS deletedAt,
-        j.supervisor_user_id AS supervisorId,j.assistant_user_id AS assistantId,
-        s.display_name AS checkerName
-       FROM install_jobs j JOIN users s ON s.id=j.supervisor_user_id
+        j.supervisor_user_id AS supervisorId,j.assistant_user_id AS assistantId
+       FROM install_jobs j
        WHERE j.id=? FOR UPDATE`,
       [jobId],
     );
-    const job = (rows as { jobNumber: string; status: string; deletedAt: string | null; supervisorId: string; assistantId: string | null; checkerName: string }[])[0];
+    const job = (rows as { jobNumber: string; status: string; deletedAt: string | null; supervisorId: string | null; assistantId: string | null }[])[0];
     if (!job || job.deletedAt || job.status !== "done") {
       await connection.rollback();
       return NextResponse.json({ error: "ไม่พบงานที่เสร็จสิ้นและยังอยู่ในระบบ" }, { status: 404 });
@@ -117,7 +116,7 @@ export async function POST(request: Request) {
       `INSERT INTO install_reports (id,job_id,job_number,checker_name,checker_user_id,
         specifications_checked,neatness_checked,warranty_seal_applied,computer_type,brand,photos_json)
        VALUES (?,?,?,?,?,TRUE,TRUE,TRUE,?,?,?)`,
-      [reportId, jobId, job.jobNumber, job.checkerName, user.id, computerType, brand, JSON.stringify(photos)],
+      [reportId, jobId, job.jobNumber, user.displayName, user.id, computerType, brand, JSON.stringify(photos)],
     );
     await writeAuditLog(connection, user.id, "install_report.created", "install_report", reportId, { jobId, photoCount: photos.length });
     await connection.commit();

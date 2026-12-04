@@ -11,6 +11,7 @@ export async function POST(request: Request) {
   try {
     const actor = await getCurrentUser();
     if (!actor) return NextResponse.json({ error: "กรุณาเข้าสู่ระบบ" }, { status: 401 });
+    if (actor.role !== "admin") return NextResponse.json({ error: "เฉพาะผู้ดูแลระบบเท่านั้นที่จัดการการตั้งค่านี้ได้" }, { status: 403 });
     await requirePermission(actor.id, "users.manage");
 
     const body = await readJsonObject(request);

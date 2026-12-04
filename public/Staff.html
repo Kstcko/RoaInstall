@@ -30,20 +30,16 @@
     <section class="st-toolbar" aria-label="ค้นหาและกรองพนักงาน">
       <label class="st-search" for="staffSearch">
         <i class="bi bi-search" aria-hidden="true"></i>
-        <input id="staffSearch" type="search" placeholder="ค้นหาชื่อ อีเมล หรือเบอร์โทร" autocomplete="off">
+        <input id="staffSearch" type="search" placeholder="ค้นหาชื่อ ชื่อผู้ใช้ หรืออีเมล" autocomplete="off">
       </label>
       <label class="st-filter" for="roleFilter">
         <span>กรองตาม Role</span>
         <select id="roleFilter">
           <option value="">ทุก Role</option>
           <option value="admin">Admin</option>
-          <option value="accounting">แผนกบัญชี</option>
-          <option value="sales">แผนกขาย</option>
-          <option value="technician">ช่าง</option>
+          <option value="store">Store</option>
+          <option value="user">User</option>
           <option value="head_technician">หัวหน้าช่าง</option>
-          <option value="intern">นักศึกษาฝึกงาน</option>
-          <option value="executive">ผู้บริหาร</option>
-          <option value="developer" hidden>Developer</option>
         </select>
       </label>
     </section>
@@ -58,22 +54,24 @@
           <span>เลือก Role</span>
           <select id="permissionRole">
             <option value="admin">Admin</option>
-            <option value="accounting">แผนกบัญชี</option>
-            <option value="sales">แผนกขาย</option>
-            <option value="technician">ช่าง</option>
+            <option value="store">Store</option>
+            <option value="user">User</option>
             <option value="head_technician">หัวหน้าช่าง</option>
-            <option value="intern">นักศึกษาฝึกงาน</option>
-            <option value="executive">ผู้บริหาร</option>
-            <option value="developer" hidden>Developer</option>
           </select>
         </label>
       </div>
       <div class="st-perm-options">
-        <label><input type="checkbox" data-permission="tasks.view"> ดูรายการงานและรายงาน</label>
-        <label><input type="checkbox" data-permission="tasks.create"> เพิ่มงาน</label>
-        <label><input type="checkbox" data-permission="tasks.edit"> แก้ไขงาน</label>
-        <label><input type="checkbox" data-permission="tasks.delete"> ลบงาน</label>
-        <label><input type="checkbox" data-permission="tasks.change_status"> เปลี่ยนสถานะงาน</label>
+        <label><input type="checkbox" data-permission="dashboard.view"> ดู Dashboard</label>
+        <label><input type="checkbox" data-permission="jobs.view"> ดูงานติดตั้งและรายงาน</label>
+        <label><input type="checkbox" data-permission="jobs.create"> เพิ่มงาน</label>
+        <label><input type="checkbox" data-permission="jobs.update"> แก้ไขงาน</label>
+        <label><input type="checkbox" data-permission="jobs.delete"> ส่งงานเข้าถังขยะ</label>
+        <label><input type="checkbox" data-permission="jobs.change_status"> เปลี่ยนสถานะงาน</label>
+        <label><input type="checkbox" data-permission="jobs.assign_supervisor"> มอบหมายหัวหน้าช่าง</label>
+        <label><input type="checkbox" data-permission="trash.view"> ดูถังขยะ</label>
+        <label><input type="checkbox" data-permission="trash.restore"> กู้คืนงาน</label>
+        <label><input type="checkbox" data-permission="trash.permanent_delete"> ลบงานถาวร</label>
+        <label><input type="checkbox" data-permission="users.manage"> จัดการบัญชีผู้ใช้</label>
       </div>
       <div class="st-perm-actions">
         <p id="permissionNote" role="status" aria-live="polite"></p>
@@ -81,27 +79,13 @@
       </div>
     </section>
 
-    <section id="developerVisibilityPanel" class="st-dev" hidden aria-label="การเปิดเผยบัญชี Developer">
-      <div>
-        <strong>การมองเห็นบัญชี Developer</strong>
-        <p>เมื่ออนุญาต Admin จะเห็นบัญชีและ Role Developer ในรายชื่อพนักงานเท่านั้น</p>
-      </div>
-      <label class="st-dev-toggle">
-        <input id="developerVisibilityToggle" type="checkbox">
-        <span>อนุญาตให้ Admin เห็น</span>
-      </label>
-    </section>
-
     <section id="siteUpdatePanel" class="st-release" hidden aria-labelledby="siteUpdateTitle">
       <div class="st-release-head">
         <div>
           <h2 id="siteUpdateTitle">ประกาศอัปเดตเว็บไซต์</h2>
-          <p>ระบบตรวจไฟล์เว็บไซต์ที่เพิ่ม แก้ไข หรือลบตั้งแต่ประกาศครั้งล่าสุด โปรดสรุปการเปลี่ยนแปลงก่อนเผยแพร่</p>
+          <p>เผยแพร่ประกาศให้ผู้ใช้งานทราบผ่านการแจ้งเตือนในระบบ</p>
         </div>
-        <button id="refreshSiteChanges" class="btn light-button" type="button">ตรวจไฟล์อีกครั้ง</button>
       </div>
-      <p id="siteUpdateFileStatus" class="st-release-status" role="status" aria-live="polite"></p>
-      <ul id="siteUpdateFileList" class="st-release-list"></ul>
       <form id="siteUpdateForm" class="st-release-form">
         <label>หัวข้อประกาศ
           <input id="siteUpdateHeading" name="title" type="text" maxlength="120" placeholder="เช่น ปรับปรุงหน้าจัดการงาน" required>
@@ -139,25 +123,21 @@
           <input name="lastName" type="text" maxlength="100" autocomplete="family-name" required>
         </label>
       </div>
+      <label>ชื่อผู้ใช้
+        <input name="username" type="text" minlength="3" maxlength="80" pattern="[A-Za-z0-9._-]+" autocomplete="username" required>
+      </label>
       <label>อีเมลบริษัท
         <input name="email" type="email" maxlength="254" autocomplete="email" placeholder="name@rayong-oa.com" required>
       </label>
-      <label>เบอร์โทรศัพท์
-        <input name="phone" type="tel" maxlength="40" autocomplete="tel">
-      </label>
       <label>Role
         <select name="role" required>
-          <option value="sales">แผนกขาย</option>
-          <option value="accounting">แผนกบัญชี</option>
-          <option value="technician">ช่าง</option>
+          <option value="store">Store</option>
+          <option value="user">User</option>
           <option value="head_technician">หัวหน้าช่าง</option>
-          <option value="intern">นักศึกษาฝึกงาน</option>
-          <option value="executive">ผู้บริหาร</option>
-          <option value="admin">Admin</option>
         </select>
       </label>
       <label>รหัสผ่านเริ่มต้น
-        <input name="password" type="password" minlength="8" autocomplete="new-password" required>
+        <input name="password" type="password" minlength="12" maxlength="256" autocomplete="new-password" required>
       </label>
       <p id="addEmployeeError" class="st-error" role="alert" aria-live="polite"></p>
       <div class="st-form-actions">
@@ -172,20 +152,15 @@
       <div class="st-form-head">
         <span class="st-icon" aria-hidden="true"><i class="bi bi-key"></i></span>
         <div>
-          <h2 id="resetEmployeePasswordTitle">ตั้งรหัสผ่านใหม่</h2>
+          <h2 id="resetEmployeePasswordTitle">ส่งลิงก์ตั้งรหัสผ่านใหม่</h2>
           <p id="resetEmployeePasswordEmail"></p>
         </div>
       </div>
-      <label>รหัสผ่านใหม่
-        <input name="password" type="password" minlength="8" maxlength="72" autocomplete="new-password" required>
-      </label>
-      <label>ยืนยันรหัสผ่านใหม่
-        <input name="confirmPassword" type="password" minlength="8" maxlength="72" autocomplete="new-password" required>
-      </label>
+      <p>ระบบจะส่งลิงก์ตั้งรหัสผ่านที่ปลอดภัยไปยังอีเมลของบัญชีนี้</p>
       <p id="resetEmployeePasswordError" class="st-error" role="alert" aria-live="polite"></p>
       <div class="st-form-actions">
         <button id="cancelResetEmployeePassword" class="st-cancel" type="button">ยกเลิก</button>
-        <button class="st-submit" type="submit">บันทึกรหัสผ่าน</button>
+        <button class="st-submit" type="submit">ส่งลิงก์</button>
       </div>
     </form>
   </div>

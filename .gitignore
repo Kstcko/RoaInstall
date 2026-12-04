@@ -3,23 +3,11 @@
 .env.*
 !.env.example
 
-# Runtime user data and database backups
+# Runtime user data
 /data/*
 !/data/.gitkeep
-!/data/.htaccess
 
-# Temporary files and logs
-*.tmp
-*.log
-
-# Operating system
-Thumbs.db
-.DS_Store
-
-# Editor
-.vscode/
-.idea/
-# Dependencies and generated files
+# Dependencies and build output
 **/node_modules/
 **/.next/
 **/dist/
@@ -27,10 +15,17 @@ Thumbs.db
 **/.vercel/
 *.tsbuildinfo
 
-# Local environment files
-.env
-.env.*
-!.env.example
+# Editor and IDE
+.vscode/
+.idea/
+
+# Operating system
+Thumbs.db
+.DS_Store
+
+# Temporary files and logs
+*.tmp
+*.log
 
 # Private keys and certificates
 *.key

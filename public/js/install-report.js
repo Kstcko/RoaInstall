@@ -1,6 +1,6 @@
 // เตรียมหน้าส่งรายงานติดตั้งหลัง DOM พร้อมใช้งาน
 document.addEventListener('DOMContentLoaded', async () => {
-  if (!AppAuth.requireProtectedPage()) return;
+  if (!await AppAuth.requireProtectedPage()) return;
 
   const form = document.getElementById('installReportForm');
   const taskSelect = document.getElementById('reportTask');
@@ -13,25 +13,21 @@ document.addEventListener('DOMContentLoaded', async () => {
   const successPanel = document.getElementById('reportSuccess');
   const successMessage = document.getElementById('reportSuccessMessage');
   const previewUrls = [];
+  const MAX_PHOTO_BYTES = 600_000;
 
   // ส่งคำขอไปยัง Install Report API และจัดการผลตอบกลับ
   const request = async (action, data = {}) => {
     let response;
     try {
-      response = await fetch('api/install_reports.php', {
-        method: 'POST',
-        credentials: 'same-origin',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ action, ...data })
-      });
-    } catch (error) {
+      response = await AppApi.installReports(action, data);
+    } catch {
       throw new Error('เชื่อมต่อระบบ Report ไม่ได้ กรุณาตรวจสอบเซิร์ฟเวอร์และลองใหม่');
     }
 
     let result;
     try {
       result = await response.json();
-    } catch (error) {
+    } catch {
       throw new Error('เซิร์ฟเวอร์ส่งข้อมูล Report ไม่ถูกต้อง');
     }
     if (!response.ok) {
@@ -106,7 +102,7 @@ document.addEventListener('DOMContentLoaded', async () => {
 
       let blob = await canvasToBlob(canvas, .78);
       if (!blob) throw new Error('ประมวลผลรูปภาพไม่สำเร็จ');
-      if (blob.size > 800000) {
+      if (blob.size > MAX_PHOTO_BYTES) {
         const reducedCanvas = document.createElement('canvas');
         const reducedScale = Math.min(1, 1100 / Math.max(canvas.width, canvas.height));
         reducedCanvas.width = Math.max(1, Math.round(canvas.width * reducedScale));
@@ -116,7 +112,7 @@ document.addEventListener('DOMContentLoaded', async () => {
         reducedContext.drawImage(canvas, 0, 0, reducedCanvas.width, reducedCanvas.height);
         blob = await canvasToBlob(reducedCanvas, .62);
       }
-      if (!blob || blob.size > 800000) {
+      if (!blob || blob.size > MAX_PHOTO_BYTES) {
         throw new Error('รูปภาพมีขนาดใหญ่เกินไปหลังปรับขนาด');
       }
       return readAsDataUrl(blob);
@@ -162,7 +158,7 @@ document.addEventListener('DOMContentLoaded', async () => {
     try {
       const photos = await Promise.all(files.map(compressPhoto));
       const result = await request('submit', {
-        taskId: taskSelect.value,
+        jobId: taskSelect.value,
         specificationsChecked: document.getElementById('specificationsChecked').checked,
         neatnessChecked: document.getElementById('neatnessChecked').checked,
         warrantySealApplied: document.getElementById('warrantySealApplied').checked,

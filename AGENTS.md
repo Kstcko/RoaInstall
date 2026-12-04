@@ -11,13 +11,13 @@ This block is written and re-added by `next dev` — verify at `node_modules/nex
 ## RoaInstall architecture (confirmed)
 
 - Original HTML/CSS/JavaScript is the actual frontend. The nine original pages (`index.html`, `Login.html`, `Register.html`, `Profile.html`, `Report.html`, `ResetPassword.html`, `services.html`, `Staff.html`, `Work.html`) are served from `public/` through Next.js `rewrites()` in `next.config.ts` (for example `/` → `/index.html`, `/login` → `/Login.html`).
-- Root-level `*.html`, `api/`, `assets/`, `css/`, `data/`, and `js/` are the preserved original XAMPP source/reference files. Keep these paths stable; their relative URLs and PHP integrations may depend on them.
+- Root-level Legacy HTML, PHP, CSS, JavaScript, and assets are archived at `C:\RoaInstall-External\legacy\`; they are not Next.js runtime dependencies. Kilo-specific plans are archived at `C:\RoaInstall-External\development-tools\kilo\`.
 - Next.js is the backend: API Routes under `src/app/api/`, routing infrastructure, and application logic. TiDB Cloud is the database.
 - Do not convert the original HTML frontend into JSX or redesign any page.
 
 ## RoaInstall project organization
 
-- The repository root currently contains both the Next.js application and the legacy XAMPP application. Do not move either application or rename shared legacy paths without checking Git status, references, deployment configuration, and Apache behavior first.
+- The repository contains the Next.js application; Legacy XAMPP sources are stored outside the repository. Keep the Next.js frontend in `public/` and its App Router code in `src/`.
 - Put App Router route handlers under `src/app/api/`; shared server/client utilities under `src/lib/`; shared types under `src/types/` when needed.
 - Keep SQL migrations only in `migrations/` and operational scripts only in `scripts/`.
 - Keep Next.js, TypeScript, React, CSS, mysql2, and TiDB. Do not introduce a new framework, styling system, dependency, or duplicate implementation without a concrete need.

@@ -54,14 +54,18 @@ export async function PUT(request: Request, context: Context) {
       const itemName = typeof item.itemName === "string" ? item.itemName.trim() : "";
       const serialNumber = typeof item.serialNumber === "string" ? item.serialNumber.trim() : "";
       const department = typeof item.department === "string" ? item.department.trim() : "";
-      const assignedUserId = typeof item.assignedUserId === "string" && item.assignedUserId ? item.assignedUserId : null;
+      const assignedUserId = typeof item.assignedUserId === "string" && item.assignedUserId ? item.assignedUserId.toLowerCase() : null;
       if (!itemName || itemName.length > 255 || serialNumber.length > 160 || department.length > 160 || (assignedUserId && !uuidPattern.test(assignedUserId))) return null;
-      const id = typeof item.id === "string" && item.id ? item.id : null;
+      const id = typeof item.id === "string" && item.id ? item.id.toLowerCase() : null;
       if (id && !uuidPattern.test(id)) return null;
       return { id, itemName, serialNumber: serialNumber || null, department: department || null, assignedUserId };
     });
     if (items.some((item) => item === null)) return NextResponse.json({ error: "กรุณาตรวจชื่ออุปกรณ์ Serial Number และแผนก" }, { status: 400 });
     const normalizedItems = items as { id: string | null; itemName: string; serialNumber: string | null; department: string | null; assignedUserId: string | null }[];
+    const itemIds = normalizedItems.map((item) => item.id?.toLowerCase()).filter((id): id is string => Boolean(id));
+    if (new Set(itemIds).size !== itemIds.length) {
+      return NextResponse.json({ error: "รหัสรายการอุปกรณ์ซ้ำกัน" }, { status: 400 });
+    }
     const serials = normalizedItems.map((item) => item.serialNumber?.toLowerCase()).filter((value): value is string => Boolean(value));
     if (new Set(serials).size !== serials.length) return NextResponse.json({ error: "Serial Number ซ้ำกันในงานเดียวกัน" }, { status: 400 });
 
@@ -74,13 +78,13 @@ export async function PUT(request: Request, context: Context) {
     }
     const [existingRows] = await connection.execute("SELECT id,assigned_user_id AS assignedUserId FROM install_job_items WHERE job_id=? FOR UPDATE", [jobId]);
     const existing = existingRows as { id: string; assignedUserId: string | null }[];
-    const existingMap = new Map(existing.map((item) => [item.id, item.assignedUserId]));
+    const existingMap = new Map(existing.map((item) => [item.id.toLowerCase(), item.assignedUserId?.toLowerCase() ?? null]));
     if (normalizedItems.some((item) => item.id && !existingMap.has(item.id))) {
       await connection.rollback();
       return NextResponse.json({ error: "พบรายการอุปกรณ์ที่ไม่ได้อยู่ในงานนี้" }, { status: 400 });
     }
-    const nextMap = new Map(normalizedItems.filter((item) => item.id).map((item) => [item.id as string, item.assignedUserId]));
-    const assignmentsChanged = existing.some((item) => !nextMap.has(item.id)) || normalizedItems.some((item) => !item.id ? Boolean(item.assignedUserId) : existingMap.get(item.id) !== item.assignedUserId);
+    const nextMap = new Map(normalizedItems.filter((item) => item.id).map((item) => [item.id!.toLowerCase(), item.assignedUserId?.toLowerCase() ?? null]));
+    const assignmentsChanged = existing.some((item) => { const id = item.id.toLowerCase(); return !nextMap.has(id) || (nextMap.get(id) || null) !== (item.assignedUserId?.toLowerCase() || null); }) || normalizedItems.some((item) => !item.id && Boolean(item.assignedUserId));
     if (assignmentsChanged) await requirePermission(user.id, "jobs.assign_supervisor");
     const assigneeIds = [...new Set(normalizedItems.map((item) => item.assignedUserId).filter((value): value is string => Boolean(value)))];
     if (assigneeIds.length) {

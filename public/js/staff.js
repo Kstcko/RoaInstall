@@ -1,16 +1,14 @@
 // เตรียมหน้าพนักงาน ตรวจสิทธิ์ และผูกการจัดการบัญชี/Role
 document.addEventListener('DOMContentLoaded', async () => {
+  if (!await AppAuth.requireProtectedPage()) return;
+
   const roleLabels = {
     admin: 'Admin',
-    accounting: 'แผนกบัญชี',
-    sales: 'แผนกขาย',
-    technician: 'ช่าง',
-    head_technician: 'หัวหน้าช่าง',
-    intern: 'นักศึกษาฝึกงาน',
-    executive: 'ผู้บริหาร',
-    developer: 'Developer'
+    store: 'Store',
+    user: 'User',
+    head_technician: 'หัวหน้าช่าง'
   };
-  const editableRoles = ['admin', 'accounting', 'sales', 'technician', 'head_technician', 'intern', 'executive'];
+  const editableRoles = ['admin', 'store', 'user', 'head_technician'];
   const staffList = document.getElementById('staffList');
   const staffCount = document.getElementById('staffCount');
   const staffStatus = document.getElementById('staffStatus');
@@ -31,47 +29,26 @@ document.addEventListener('DOMContentLoaded', async () => {
   const resetPasswordError = document.getElementById('resetEmployeePasswordError');
   const cancelResetPassword = document.getElementById('cancelResetEmployeePassword');
   const permissionPanel = document.getElementById('permissionPanel');
-  const developerVisibilityPanel = document.getElementById('developerVisibilityPanel');
-  const developerVisibilityToggle = document.getElementById('developerVisibilityToggle');
   const siteUpdatePanel = document.getElementById('siteUpdatePanel');
-  const siteUpdateFileStatus = document.getElementById('siteUpdateFileStatus');
-  const siteUpdateFileList = document.getElementById('siteUpdateFileList');
   const siteUpdateForm = document.getElementById('siteUpdateForm');
   const siteUpdateMessage = document.getElementById('siteUpdateMessage');
   const publishSiteUpdateButton = document.getElementById('publishSiteUpdate');
-  const refreshSiteChangesButton = document.getElementById('refreshSiteChanges');
   savePermissionsButton.disabled = true;
   const permissionInputs = [...document.querySelectorAll('[data-permission]')];
   const currentUser = AppAuth.getCurrentUser();
-  const canManageRoles = ['admin', 'developer'].includes(currentUser?.role);
-  const canManageRoleAssignments = ['admin', 'developer', 'executive'].includes(currentUser?.role);
-  const canManageEmployees = ['admin', 'developer', 'executive'].includes(currentUser?.role);
+  const canManageRoles = currentUser?.role === 'admin';
+  const canManageRoleAssignments = currentUser?.role === 'admin';
+  const canManageEmployees = currentUser?.role === 'admin';
   let users = [];
   let permissionsByRole = {};
   addEmployeeButton.hidden = !canManageEmployees;
   permissionPanel.hidden = !canManageRoles;
-  developerVisibilityPanel.hidden = currentUser?.role !== 'developer';
-  siteUpdatePanel.hidden = currentUser?.role !== 'developer';
-  document.querySelector('#permissionRole option[value="developer"]').hidden = currentUser?.role !== 'developer';
-  if (currentUser?.role === 'executive') {
-    [...addEmployeeForm.elements.role.options].forEach(option => {
-      option.hidden = option.value !== 'admin';
-    });
-    addEmployeeForm.elements.role.value = 'admin';
-  } else if (currentUser?.role === 'admin') {
-    [...addEmployeeForm.elements.role.options].forEach(option => {
-      option.hidden = !['accounting', 'sales', 'technician', 'head_technician', 'intern'].includes(option.value);
-    });
-    addEmployeeForm.elements.role.value = 'sales';
-  }
+  siteUpdatePanel.hidden = currentUser?.role !== 'admin';
+  addEmployeeForm.elements.role.value = 'store';
 
   // ส่งคำขอไป Users API และแนบข้อมูลข้อผิดพลาดจาก server
   const request = async (action, data = {}) => {
-    const response = await fetch('api/users.php', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ action, ...data })
-    });
+    const response = await AppApi.users(action, data);
     const result = await response.json();
     if (!response.ok) {
       const error = new Error(result.message || 'ดำเนินการไม่สำเร็จ');
@@ -86,42 +63,6 @@ document.addEventListener('DOMContentLoaded', async () => {
     if (!value) return 'ไม่ระบุ';
     const date = new Date(value);
     return Number.isNaN(date.getTime()) ? 'ไม่ระบุ' : date.toLocaleDateString('th-TH');
-  };
-
-  // ตรวจไฟล์เว็บที่เปลี่ยนไปและแสดงสรุปก่อนประกาศอัปเดต
-  const loadPendingSiteChanges = async () => {
-    siteUpdateFileStatus.textContent = 'กำลังตรวจไฟล์เว็บไซต์...';
-    siteUpdateFileList.replaceChildren();
-    try {
-      const result = await SiteUpdates.getPendingChanges();
-      if (result.initialized) {
-        siteUpdateFileStatus.textContent = result.message;
-        return;
-      }
-      if (!Array.isArray(result.changes)) {
-        throw new Error('ข้อมูลรายการไฟล์ที่เปลี่ยนแปลงไม่ถูกต้อง');
-      }
-      if (result.changes.length === 0) {
-        siteUpdateFileStatus.textContent = 'ไม่พบไฟล์ที่เปลี่ยนแปลงจากประกาศครั้งล่าสุด';
-        return;
-      }
-
-      siteUpdateFileStatus.textContent = `ตรวจพบการเปลี่ยนแปลง ${result.changes.length} ส่วน`;
-      const actionLabels = { added: 'เพิ่ม', updated: 'ปรับปรุง', removed: 'นำออก' };
-      result.changes.forEach(change => {
-        const item = document.createElement('li');
-        const action = actionLabels[change.action] || 'เปลี่ยนแปลง';
-        const count = Number(change.count) > 1 ? ` (${change.count} ไฟล์)` : '';
-        item.textContent = `${action}: ${change.area}${count}`;
-        siteUpdateFileList.append(item);
-      });
-    } catch (error) {
-      siteUpdateFileStatus.textContent = error.message || 'ตรวจไฟล์เว็บไซต์ไม่สำเร็จ';
-      if (error.status === 401) {
-        AppAuth.logout();
-        window.location.replace(`Login.html?returnTo=${encodeURIComponent('Staff.html')}`);
-      }
-    }
   };
 
   // เพิ่มแถวข้อมูลรายละเอียดพนักงานลงใน container
@@ -143,13 +84,7 @@ document.addEventListener('DOMContentLoaded', async () => {
     const select = document.createElement('select');
     select.setAttribute('aria-label', `กำหนด Role ของ ${user.email}`);
 
-    const roles = user.isDeveloper
-      ? ['developer']
-      : currentUser.role === 'admin'
-        ? ['accounting', 'sales', 'technician', 'head_technician', 'intern']
-        : currentUser.role === 'executive'
-          ? ['admin']
-          : editableRoles;
+    const roles = editableRoles;
     const isCurrentUser = user.userId === currentUser?.userId;
     roles.forEach(role => {
       const option = document.createElement('option');
@@ -164,18 +99,18 @@ document.addEventListener('DOMContentLoaded', async () => {
       select.prepend(option);
     }
     select.value = user.role;
-    select.disabled = user.isDeveloper || isCurrentUser;
+    select.disabled = isCurrentUser;
     label.append(select);
 
     const saveButton = document.createElement('button');
     saveButton.className = 'btn btn-primary';
     saveButton.type = 'button';
     saveButton.textContent = 'บันทึก';
-    saveButton.disabled = user.isDeveloper || isCurrentUser;
+    saveButton.disabled = isCurrentUser;
 
     const initialRole = user.role;
     select.addEventListener('change', () => {
-      saveButton.disabled = user.isDeveloper || isCurrentUser || select.value === initialRole;
+      saveButton.disabled = isCurrentUser || select.value === initialRole;
     });
     saveButton.addEventListener('click', async () => {
       if (select.value === initialRole) return;
@@ -195,7 +130,7 @@ document.addEventListener('DOMContentLoaded', async () => {
         await loadUsers();
       } catch (error) {
         staffMessage.textContent = error.message;
-        saveButton.disabled = user.isDeveloper || isCurrentUser || select.value === initialRole;
+        saveButton.disabled = isCurrentUser || select.value === initialRole;
         if (error.status === 401) {
           AppAuth.logout();
           window.location.replace(`Login.html?returnTo=${encodeURIComponent('Staff.html')}`);
@@ -204,12 +139,10 @@ document.addEventListener('DOMContentLoaded', async () => {
     });
 
     control.append(label, saveButton);
-    if (user.isDeveloper || isCurrentUser) {
+    if (isCurrentUser) {
       const note = document.createElement('p');
-      note.className = 'staff-developer-note';
-      note.textContent = user.isDeveloper
-        ? 'Role Developer สงวนไว้ให้บัญชีผู้พัฒนาและไม่สามารถเปลี่ยนได้'
-        : 'ไม่สามารถเปลี่ยน Role ของบัญชีตัวเองได้';
+      note.className = 'staff-self-note';
+      note.textContent = 'ไม่สามารถเปลี่ยน Role ของบัญชีตัวเองได้';
       control.append(note);
     }
     return control;
@@ -223,8 +156,8 @@ document.addEventListener('DOMContentLoaded', async () => {
       const searchable = [
         user.firstName,
         user.lastName,
+        user.username,
         user.email,
-        user.phone
       ].join(' ').toLocaleLowerCase();
       return (!query || searchable.includes(query)) && (!selectedRole || user.role === selectedRole);
     });
@@ -244,6 +177,7 @@ document.addEventListener('DOMContentLoaded', async () => {
     }
 
     filteredUsers.forEach(user => {
+      const isActive = Number(user.active) === 1;
       const card = document.createElement('article');
       card.className = 'staff-card';
 
@@ -265,14 +199,15 @@ document.addEventListener('DOMContentLoaded', async () => {
 
       const details = document.createElement('div');
       details.className = 'staff-details';
-      addDetail(details, 'เบอร์โทรศัพท์', user.phone);
+      addDetail(details, 'ชื่อผู้ใช้', user.username);
       addDetail(details, 'วันที่สมัคร', formatDate(user.createdAt));
+      addDetail(details, 'สถานะบัญชี', isActive ? 'ใช้งาน' : 'ปิดใช้งาน');
 
       card.append(header, details);
-      if (canManageRoleAssignments && !user.isDeveloper && user.userId !== currentUser?.userId) {
+      if (canManageRoleAssignments && user.userId !== currentUser?.userId) {
         card.append(createRoleControl(user));
       }
-      if ((canManageEmployees || canManageRoles) && !user.isDeveloper && user.userId !== currentUser?.userId) {
+      if ((canManageEmployees || canManageRoles) && user.userId !== currentUser?.userId) {
         const actions = document.createElement('div');
         actions.className = 'staff-card-actions';
         if (canManageRoles) {
@@ -287,7 +222,7 @@ document.addEventListener('DOMContentLoaded', async () => {
             resetPasswordForm.dataset.userId = user.userId;
             resetPasswordEmail.textContent = user.email;
             resetPasswordDialog.hidden = false;
-            resetPasswordForm.elements.password.focus();
+            resetPasswordForm.querySelector('[type="submit"]').focus();
           });
           actions.append(resetButton);
         }
@@ -296,33 +231,41 @@ document.addEventListener('DOMContentLoaded', async () => {
           staffList.append(card);
           return;
         }
-        const deleteButton = document.createElement('button');
-        deleteButton.className = 'staff-delete-button';
-        deleteButton.type = 'button';
-        deleteButton.setAttribute('aria-label', `ลบบัญชี ${user.email}`);
-        deleteButton.innerHTML = '<i class="bi bi-trash3" aria-hidden="true"></i><span>ลบพนักงาน</span>';
-        deleteButton.addEventListener('click', async () => {
+        const statusButton = document.createElement('button');
+        statusButton.className = isActive ? 'staff-delete-button' : 'staff-reactivate-button';
+        statusButton.type = 'button';
+        statusButton.setAttribute('aria-label', `${isActive ? 'ปิดบัญชี' : 'เปิดใช้งานบัญชี'} ${user.email}`);
+        statusButton.innerHTML = isActive
+          ? '<i class="bi bi-person-lock" aria-hidden="true"></i><span>ปิดบัญชี</span>'
+          : '<i class="bi bi-person-check" aria-hidden="true"></i><span>เปิดใช้งานบัญชี</span>';
+        statusButton.addEventListener('click', async () => {
+          const action = isActive ? 'deleteEmployee' : 'reactivateEmployee';
+          const actionLabel = isActive ? 'ปิดบัญชี' : 'เปิดใช้งานบัญชี';
           if (!await AppDialogs.confirm(
-            `ต้องการลบบัญชี ${user.firstName} ${user.lastName} (${user.email}) หรือไม่? ประวัติการเปลี่ยนสถานะจะยังคงอยู่ แต่การแจ้งเตือนของบัญชีนี้จะถูกลบ`,
-            { title: 'ยืนยันลบบัญชีพนักงาน', tone: 'danger', confirmText: 'ลบบัญชี' }
+            `ต้องการ${actionLabel} ${user.firstName} ${user.lastName} (${user.email}) หรือไม่?`,
+            {
+              title: `ยืนยัน${actionLabel}พนักงาน`,
+              ...(isActive ? { tone: 'danger' } : {}),
+              confirmText: actionLabel
+            }
           )) return;
 
-          deleteButton.disabled = true;
-          staffMessage.textContent = `กำลังลบบัญชี ${user.email}...`;
+          statusButton.disabled = true;
+          staffMessage.textContent = `กำลัง${actionLabel} ${user.email}...`;
           try {
-            const result = await request('deleteEmployee', { userId: user.userId });
+            const result = await request(action, { userId: user.userId });
             await loadUsers();
             staffMessage.textContent = result.message;
           } catch (error) {
             staffMessage.textContent = error.message;
-            deleteButton.disabled = false;
+            statusButton.disabled = false;
             if (error.status === 401) {
               AppAuth.logout();
               window.location.replace(`Login.html?returnTo=${encodeURIComponent('Staff.html')}`);
             }
           }
         });
-        actions.append(deleteButton);
+        actions.append(statusButton);
         card.append(actions);
       }
       staffList.append(card);
@@ -335,17 +278,20 @@ document.addEventListener('DOMContentLoaded', async () => {
     const permissions = permissionsByRole[role];
     if (!permissions) return;
 
-    const lockedRole = role === 'developer';
+    const lockedRole = role === 'admin';
     permissionInputs.forEach(input => {
-      input.checked = permissions[input.dataset.permission] === true;
-      input.disabled = lockedRole || (role === 'admin' && input.dataset.permission === 'tasks.view');
+      const code = input.dataset.permission;
+      const restricted = (code === 'users.manage' && role !== 'admin')
+        || (code === 'jobs.assign_supervisor' && role !== 'head_technician');
+      input.checked = !restricted && permissions[code] === true;
+      input.disabled = lockedRole || restricted;
     });
     savePermissionsButton.disabled = lockedRole;
     permissionNote.textContent = lockedRole
-      ? 'Role Developer สงวนสิทธิ์ทั้งหมดไว้และไม่สามารถแก้ไขได้'
-      : role === 'admin'
-        ? 'สิทธิ์ดูรายการงานของ Admin จำเป็นต่อการจัดการระบบ'
-        : '';
+      ? 'สิทธิ์ Admin ถูกกำหนดโดยระบบและไม่สามารถแก้ไขได้'
+      : role === 'head_technician'
+        ? 'สิทธิ์จัดการบัญชีสงวนไว้สำหรับ Admin และการมอบหมายหัวหน้าช่างสงวนไว้สำหรับ Head Technician'
+        : 'สิทธิ์จัดการบัญชีสงวนไว้สำหรับ Admin และการมอบหมายหัวหน้าช่างสงวนไว้สำหรับ Head Technician';
   };
 
   // โหลดรายการ Role และสิทธิ์จาก API
@@ -371,7 +317,7 @@ document.addEventListener('DOMContentLoaded', async () => {
   // บันทึกสิทธิ์ที่ผู้ดูแลแก้ไข
   const saveRolePermissions = async () => {
     const role = permissionRole.value;
-    if (role === 'developer') return;
+    if (role === 'admin') return;
 
     const permissions = Object.fromEntries(permissionInputs.map(input => [
       input.dataset.permission,
@@ -398,7 +344,7 @@ document.addEventListener('DOMContentLoaded', async () => {
         window.location.replace(`Login.html?returnTo=${encodeURIComponent('Staff.html')}`);
       }
     } finally {
-      savePermissionsButton.disabled = role === 'developer';
+      savePermissionsButton.disabled = role === 'admin';
     }
   };
 
@@ -412,12 +358,6 @@ document.addEventListener('DOMContentLoaded', async () => {
         throw new Error('รูปแบบข้อมูลพนักงานไม่ถูกต้อง');
       }
       users = result.users;
-      if (currentUser?.role === 'developer') {
-        developerVisibilityToggle.checked = result.developerVisibleToAdmins === true;
-      }
-      document.querySelector('#roleFilter option[value="developer"]').hidden =
-        currentUser?.role !== 'developer'
-        && !(currentUser?.role === 'admin' && result.developerVisibleToAdmins === true);
       renderUsers();
       staffMessage.textContent = '';
     } catch (error) {
@@ -470,18 +410,11 @@ document.addEventListener('DOMContentLoaded', async () => {
   resetPasswordForm.addEventListener('submit', async event => {
     event.preventDefault();
     resetPasswordError.textContent = '';
-    const data = new FormData(resetPasswordForm);
-    const password = String(data.get('password') || '');
-    if (password !== String(data.get('confirmPassword') || '')) {
-      resetPasswordError.textContent = 'รหัสผ่านทั้งสองช่องไม่ตรงกัน';
-      return;
-    }
     const submitButton = resetPasswordForm.querySelector('[type="submit"]');
     submitButton.disabled = true;
     try {
       const result = await request('adminResetPassword', {
-        userId: resetPasswordForm.dataset.userId,
-        password
+        userId: resetPasswordForm.dataset.userId
       });
       closeResetPasswordDialog();
       staffMessage.textContent = result.message;
@@ -505,8 +438,9 @@ document.addEventListener('DOMContentLoaded', async () => {
       const result = await request('createEmployee', {
         firstName: data.get('firstName'),
         lastName: data.get('lastName'),
+        username: data.get('username'),
+        displayName: `${String(data.get('firstName') || '').trim()} ${String(data.get('lastName') || '').trim()}`.trim(),
         email: data.get('email'),
-        phone: data.get('phone'),
         role: data.get('role'),
         password: data.get('password')
       });
@@ -528,22 +462,6 @@ document.addEventListener('DOMContentLoaded', async () => {
   roleFilter.addEventListener('change', renderUsers);
   permissionRole.addEventListener('change', renderPermissionEditor);
   savePermissionsButton.addEventListener('click', saveRolePermissions);
-  developerVisibilityToggle.addEventListener('change', async () => {
-    const nextValue = developerVisibilityToggle.checked;
-    developerVisibilityToggle.disabled = true;
-    staffMessage.textContent = 'กำลังบันทึกการอนุญาต...';
-    try {
-      const result = await request('setDeveloperVisibility', { visible: nextValue });
-      staffMessage.textContent = result.message;
-      await loadUsers();
-    } catch (error) {
-      developerVisibilityToggle.checked = !nextValue;
-      staffMessage.textContent = error.message || 'บันทึกการอนุญาตไม่สำเร็จ';
-    } finally {
-      developerVisibilityToggle.disabled = false;
-    }
-  });
-  refreshSiteChangesButton.addEventListener('click', loadPendingSiteChanges);
   siteUpdateForm.addEventListener('submit', async event => {
     event.preventDefault();
     siteUpdateMessage.textContent = '';
@@ -561,7 +479,6 @@ document.addEventListener('DOMContentLoaded', async () => {
       });
       siteUpdateForm.reset();
       siteUpdateMessage.textContent = result.message;
-      await loadPendingSiteChanges();
     } catch (error) {
       siteUpdateMessage.textContent = error.message || 'เผยแพร่ประกาศไม่สำเร็จ';
       if (error.status === 401) {
@@ -574,7 +491,6 @@ document.addEventListener('DOMContentLoaded', async () => {
   });
   await Promise.all([
     loadUsers(),
-    canManageRoles ? loadRolePermissions() : Promise.resolve(),
-    currentUser?.role === 'developer' ? loadPendingSiteChanges() : Promise.resolve()
+    canManageRoles ? loadRolePermissions() : Promise.resolve()
   ]);
 });

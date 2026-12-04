@@ -1,0 +1,343 @@
+import { readFileSync } from "node:fs";
+import { runInNewContext } from "node:vm";
+import { describe, expect, it, vi } from "vitest";
+
+const adapterSource = readFileSync(new URL("../../public/js/api-compat.js", import.meta.url), "utf8");
+
+type Api = {
+  users: (action: string, data?: Record<string, unknown>) => Promise<Response>;
+  tasks: (action: string, data?: Record<string, unknown>) => Promise<Response>;
+  installReports: (action: string, data?: Record<string, unknown>) => Promise<Response>;
+  siteUpdates: (action: string, data?: Record<string, unknown>) => Promise<Response>;
+};
+
+function createAdapter(responseBody: unknown = { ok: true }, responseStatuses: number[] = []) {
+  const calls: { url: string; init?: RequestInit }[] = [];
+  const responseBodies = Array.isArray(responseBody) ? responseBody : [responseBody];
+  let responseIndex = 0;
+  const originalFetch = vi.fn(async (url: string, init?: RequestInit) => {
+    calls.push({ url: String(url), init });
+    const index = responseIndex++;
+    const body = responseBodies[Math.min(index, responseBodies.length - 1)];
+    return new Response(JSON.stringify(body), {
+      status: responseStatuses[Math.min(index, responseStatuses.length - 1)] ?? 200,
+      headers: { "Content-Type": "application/json" },
+    });
+  });
+  const context: {
+    window: { fetch: typeof originalFetch; AppApi?: Api };
+    document: { cookie: string; querySelector: () => null };
+    Headers: typeof Headers;
+    Response: typeof Response;
+    console: { warn: ReturnType<typeof vi.fn> };
+    Date: DateConstructor;
+    Set: SetConstructor;
+    Map: MapConstructor;
+    Promise: PromiseConstructor;
+    JSON: JSON;
+    Object: ObjectConstructor;
+    Error: ErrorConstructor;
+  } = {
+    window: { fetch: originalFetch },
+    document: { cookie: "csrf_token=test-token", querySelector: () => null },
+    Headers,
+    Response,
+    console: { warn: vi.fn() },
+    Date,
+    Set,
+    Map,
+    Promise,
+    JSON,
+    Object,
+    Error,
+  };
+  runInNewContext(adapterSource, context);
+  if (!context.window.AppApi) throw new Error("Next API client was not initialized");
+  return { api: context.window.AppApi, calls, originalFetch };
+}
+
+function makeTrashJobs(start: number, count: number) {
+  return Array.from({ length: count }, (_, index) => ({
+    id: `job-${start + index}`,
+    jobNumber: `ROA-${start + index}`,
+    jobName: `Job ${start + index}`,
+    items: [],
+    deletedAt: "2026-01-01T00:00:00.000Z",
+    permanentDeleteAllowed: false,
+  }));
+}
+
+function makeTrashPage(page: number, total: number, jobs: unknown[]) {
+  return {
+    jobs,
+    page,
+    pageSize: 50,
+    total,
+    totalPages: Math.max(1, Math.ceil(total / 50)),
+  };
+}
+
+describe("legacy API compatibility adapter", () => {
+  it("maps staff creation to the Next.js account contract", async () => {
+    const adapter = createAdapter();
+    const response = await adapter.api.users("createEmployee", {
+      username: "staff01",
+      displayName: "Staff One",
+      email: "staff@example.test",
+      role: "store",
+      password: "a-secure-password",
+    });
+
+    expect(response.status).toBe(200);
+    expect(await response.json()).toMatchObject({ ok: true, message: "สร้างบัญชีพนักงานเรียบร้อยแล้ว" });
+    expect(adapter.calls).toHaveLength(1);
+    expect(adapter.calls[0].url).toBe("/api/staff/users");
+    expect(adapter.calls[0].init?.method).toBe("POST");
+    expect(JSON.parse(String(adapter.calls[0].init?.body))).toEqual({
+      username: "staff01",
+      displayName: "Staff One",
+      email: "staff@example.test",
+      role: "store",
+      password: "a-secure-password",
+    });
+  });
+
+  it("reactivates a deactivated staff account through the supported PATCH contract", async () => {
+    const adapter = createAdapter();
+    const response = await adapter.api.users("reactivateEmployee", { userId: "user-1" });
+
+    expect(response.status).toBe(200);
+    expect(await response.json()).toMatchObject({
+      ok: true,
+      message: "เปิดใช้งานบัญชีพนักงานเรียบร้อยแล้ว",
+    });
+    expect(adapter.calls).toHaveLength(1);
+    expect(adapter.calls[0].url).toBe("/api/staff/users/user-1");
+    expect(adapter.calls[0].init?.method).toBe("PATCH");
+    expect(JSON.parse(String(adapter.calls[0].init?.body))).toEqual({ active: true });
+  });
+
+  it("sends a complete permission matrix using the supported PATCH contract", async () => {
+    const adapter = createAdapter();
+    await adapter.api.users("updateRolePermissions", {
+      role: "head_technician",
+      permissions: { "jobs.view": true, "jobs.assign_supervisor": true, "users.manage": false },
+    });
+    expect(adapter.calls[0].url).toBe("/api/staff/permissions");
+    expect(adapter.calls[0].init?.method).toBe("PATCH");
+    expect(JSON.parse(String(adapter.calls[0].init?.body))).toEqual({
+      roleCode: "head_technician",
+      permissions: ["jobs.view", "jobs.assign_supervisor"],
+    });
+  });
+
+  it.each([false, true])("preserves rememberMe=$rememberMe in the login request", async (rememberMe) => {
+    const adapter = createAdapter({ ok: false });
+    await adapter.api.users("login", {
+      email: "user@example.test",
+      password: "correct-password",
+      remember: rememberMe,
+    });
+
+    expect(adapter.calls).toHaveLength(1);
+    expect(adapter.calls[0].url).toBe("/api/auth/login");
+    expect(adapter.calls[0].init?.method).toBe("POST");
+    expect(JSON.parse(String(adapter.calls[0].init?.body))).toEqual({
+      email: "user@example.test",
+      password: "correct-password",
+      remember: rememberMe,
+    });
+  });
+
+  it("sends Install Report submissions with the server's jobId field", async () => {
+    const adapter = createAdapter({ ok: true });
+    await adapter.api.installReports("submit", {
+      jobId: "job-id",
+      computerType: "Desktop",
+      brand: "Example",
+      photos: [],
+    });
+
+    expect(adapter.calls).toHaveLength(1);
+    expect(adapter.calls[0].url).toBe("/api/reports/install");
+    expect(adapter.calls[0].init?.method).toBe("POST");
+    expect(JSON.parse(String(adapter.calls[0].init?.body))).toEqual({
+      jobId: "job-id",
+      computerType: "Desktop",
+      brand: "Example",
+      photos: [],
+    });
+  });
+
+  it("updates the profile name using the database display-name field", async () => {
+    const adapter = createAdapter([
+      { ok: true },
+      { user: { id: "user-1", email: "example@example.test", displayName: "Example User" } },
+    ]);
+    const response = await adapter.api.users("updateProfile", { displayName: "Example User" });
+
+    expect(adapter.calls).toHaveLength(2);
+    expect(await response.json()).toMatchObject({ user: { displayName: "Example User" } });
+    expect(adapter.calls[0].url).toBe("/api/profile");
+    expect(adapter.calls[0].init?.method).toBe("PUT");
+    expect(JSON.parse(String(adapter.calls[0].init?.body))).toEqual({ displayName: "Example User" });
+    expect(adapter.calls[1].url).toBe("/api/auth/session");
+  });
+
+  it("sends password changes to the authenticated profile API", async () => {
+    const adapter = createAdapter({ ok: true, passwordChanged: true });
+    const response = await adapter.api.users("changePassword", {
+      currentPassword: "current-password",
+      newPassword: "new-password-long",
+    });
+
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual({ ok: true, passwordChanged: true });
+    expect(adapter.calls).toHaveLength(1);
+    expect(adapter.calls[0].url).toBe("/api/profile");
+    expect(adapter.calls[0].init?.method).toBe("PUT");
+    expect(JSON.parse(String(adapter.calls[0].init?.body))).toEqual({
+      currentPassword: "current-password",
+      newPassword: "new-password-long",
+    });
+  });
+
+  it("does not fall back to a PHP endpoint for an unsupported action", async () => {
+    const adapter = createAdapter();
+    const response = await adapter.api.users("unsupportedLegacyAction");
+
+    expect(response.status).toBe(404);
+    expect(await response.json()).toEqual({ error: "ไม่รองรับคำสั่งนี้ใน Next.js API" });
+    expect(adapter.originalFetch).not.toHaveBeenCalled();
+  });
+
+  it("loads job status history from the Next.js API", async () => {
+    const adapter = createAdapter({ history: [] });
+    const response = await adapter.api.tasks("statusHistory", { id: "job-id" });
+
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual({ history: [] });
+    expect(adapter.calls).toHaveLength(1);
+    expect(adapter.calls[0].url).toBe("/api/jobs/job-id/status");
+    expect(adapter.calls[0].init?.method).toBe("GET");
+  });
+
+  it.each([5, 50])("loads all Trash items for a total of %i from one page", async (total) => {
+    const adapter = createAdapter([makeTrashPage(1, total, makeTrashJobs(1, total))]);
+
+    const response = await adapter.api.tasks("trash");
+    const result = await response.json();
+
+    expect(response.status).toBe(200);
+    expect(result.tasks).toHaveLength(total);
+    expect(adapter.calls.map((call) => call.url)).toEqual(["/api/jobs?trash=1&page=1"]);
+  });
+
+  it.each([103, 125])("loads all %i Trash items in API order without duplicates", async (total) => {
+    const pageCount = Math.ceil(total / 50);
+    const pages = Array.from({ length: pageCount }, (_, index) => {
+      const start = index * 50 + 1;
+      const count = Math.min(50, total - index * 50);
+      return makeTrashPage(index + 1, total, makeTrashJobs(start, count));
+    });
+    const adapter = createAdapter(pages);
+
+    const response = await adapter.api.tasks("trash");
+    const result = await response.json();
+    const ids = result.tasks.map((task: { id: string }) => task.id);
+
+    expect(response.status).toBe(200);
+    expect(ids).toEqual(Array.from({ length: total }, (_, index) => `job-${index + 1}`));
+    expect(new Set(ids).size).toBe(total);
+    expect(adapter.calls.map((call) => call.url)).toEqual(
+      Array.from({ length: pageCount }, (_, index) => `/api/jobs?trash=1&page=${index + 1}`),
+    );
+  });
+
+  it("handles an empty first Trash page without requesting later pages", async () => {
+    const adapter = createAdapter([makeTrashPage(1, 0, [])]);
+
+    const response = await adapter.api.tasks("trash");
+
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual({ tasks: [] });
+    expect(adapter.calls).toHaveLength(1);
+  });
+
+  it("returns an error rather than partial Trash data when a later page fails", async () => {
+    const adapter = createAdapter([
+      makeTrashPage(1, 103, makeTrashJobs(1, 50)),
+      { error: "page unavailable" },
+    ], [200, 503]);
+
+    const response = await adapter.api.tasks("trash");
+
+    expect(response.status).toBe(503);
+    expect(await response.json()).toMatchObject({ message: "page unavailable" });
+    expect(adapter.calls).toHaveLength(2);
+  });
+
+  it("rejects duplicated jobs across Trash pages", async () => {
+    const firstPage = makeTrashJobs(1, 50);
+    const secondPage = makeTrashJobs(50, 1);
+    const adapter = createAdapter([
+      makeTrashPage(1, 51, firstPage),
+      makeTrashPage(2, 51, secondPage),
+    ]);
+
+    const response = await adapter.api.tasks("trash");
+
+    expect(response.ok).toBe(false);
+    expect((await response.json()).message).toContain("ซ้ำ");
+  });
+
+  it("keeps Trash restore and permanent-delete methods mapped to their API routes", async () => {
+    const adapter = createAdapter();
+
+    await adapter.api.tasks("restore", { id: "job-1" });
+    await adapter.api.tasks("permanentDelete", { id: "job-2" });
+
+    expect(adapter.calls.map(({ url, init }) => [url, init?.method])).toEqual([
+      ["/api/jobs/job-1/trash", "PATCH"],
+      ["/api/jobs/job-2/trash", "DELETE"],
+    ]);
+  });
+
+  it("normalizes site-update bodies and safely defaults missing content", async () => {
+    const adapter = createAdapter({
+      updates: [
+        { id: "body-update", body: "Announcement body" },
+        { id: "legacy-update", summary: "Legacy summary", body: "Ignored body" },
+        { id: "empty-update", body: "" },
+        { id: "missing-update" },
+      ],
+      unreadCount: 2,
+    });
+
+    const response = await adapter.api.siteUpdates("list");
+    const result = await response.json();
+
+    expect(result.updates.map((update: { summary: string; changes: unknown[] }) => ({
+      summary: update.summary,
+      changes: update.changes,
+    }))).toEqual([
+      { summary: "Announcement body", changes: [] },
+      { summary: "Legacy summary", changes: [] },
+      { summary: "", changes: [] },
+      { summary: "", changes: [] },
+    ]);
+    expect(result.unreadCount).toBe(2);
+  });
+
+  it("keeps site-update read actions mapped to their existing API routes", async () => {
+    const adapter = createAdapter({ ok: true });
+
+    await adapter.api.siteUpdates("markRead", { updateId: "update-1" });
+    await adapter.api.siteUpdates("markAllRead");
+
+    expect(adapter.calls.map(({ url, init }) => [url, init?.method])).toEqual([
+      ["/api/site-updates/update-1/read", "POST"],
+      ["/api/site-updates/read-all", "POST"],
+    ]);
+  });
+});
