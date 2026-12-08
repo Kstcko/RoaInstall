@@ -1,4 +1,3 @@
-import mysql from "mysql2/promise";
 import {
   randomBytes,
   randomUUID,
@@ -6,6 +5,7 @@ import {
 } from "node:crypto";
 import { createInterface } from "node:readline/promises";
 import { stdin, stdout } from "node:process";
+import { createDatabasePool } from "../src/lib/database-config.mjs";
 
 const ADMIN_ROLE_ID = "00000000-0000-4000-8000-000000000001";
 
@@ -56,24 +56,7 @@ function promptHidden(label) {
 }
 
 async function main() {
-  const databaseUrl = process.env.DATABASE_URL;
-
-  if (!databaseUrl) {
-    throw new Error("DATABASE_URL is not configured.");
-  }
-
-  const connectionUrl = new URL(databaseUrl);
-  const db = mysql.createPool({
-    host: connectionUrl.hostname,
-    port: Number(connectionUrl.port || 4000),
-    user: decodeURIComponent(connectionUrl.username),
-    password: decodeURIComponent(connectionUrl.password),
-    database: connectionUrl.pathname.replace(/^\//, ""),
-    waitForConnections: true,
-    connectionLimit: 2,
-    timezone: "Z",
-    ssl: { rejectUnauthorized: true },
-  });
+  const db = createDatabasePool();
 
   const rl = createInterface({ input: stdin, output: stdout });
 
@@ -177,6 +160,11 @@ async function main() {
 }
 
 main().catch((error) => {
-  console.error("\nFAILED:", error.message);
+  const message = error && typeof error === "object" && "code" in error
+    ? String(error.code)
+    : error instanceof Error
+      ? error.message
+      : "UNKNOWN_ERROR";
+  console.error("\nFAILED:", message);
   process.exitCode = 1;
 });

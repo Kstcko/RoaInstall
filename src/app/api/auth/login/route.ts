@@ -3,6 +3,7 @@
 import { NextResponse } from "next/server";
 import { createSession, verifyPassword } from "@/lib/auth";
 import { getDatabase } from "@/lib/db";
+import { getDatabaseErrorCode } from "@/lib/database-config.mjs";
 import { getRateLimitKey, getTrustedVercelClientIp, runLoginAttempt } from "@/lib/rate-limit";
 import { readJsonObject } from "@/lib/request";
 import { setCsrfCookie, validateCsrfToken, generateCsrfToken } from "@/lib/csrf";
@@ -92,16 +93,19 @@ export async function POST(request: Request) {
     await setCsrfCookie(generateCsrfToken());
     return NextResponse.json({ ok: true });
   } catch (error: unknown) {
-    const e = error as { name?: string; code?: string; errno?: number; sqlState?: string };
     console.error("[LOGIN_API_ERROR]", {
       stage,
-      name: e?.name ?? "UnknownError",
-      code: e?.code ?? "UNKNOWN",
-      errno: e?.errno ?? null,
-      sqlState: e?.sqlState ?? null,
+      code: error instanceof Error && error.message === "AUTH_SECRET_NOT_CONFIGURED"
+        ? "AUTH_SECRET_NOT_CONFIGURED"
+        : getDatabaseErrorCode(error),
     });
 
-    if (error instanceof Error && ["DATABASE_NOT_CONFIGURED", "AUTH_SECRET_NOT_CONFIGURED"].includes(error.message)) {
+    if (error instanceof Error && [
+      "DATABASE_NOT_CONFIGURED",
+      "DATABASE_CONFIG_INVALID",
+      "DATABASE_POOL_INITIALIZATION_FAILED",
+      "AUTH_SECRET_NOT_CONFIGURED",
+    ].includes(error.message)) {
       return NextResponse.json({ error: "การตั้งค่าระบบยังไม่ครบ" }, { status: 503 });
     }
     return NextResponse.json({ error: "ระบบยืนยันตัวตนยังไม่พร้อมใช้งาน" }, { status: 503 });

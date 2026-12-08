@@ -21,7 +21,13 @@ export async function GET() {
     const [[roles], [permissions], [rows]] = await Promise.all([
       db.execute("SELECT code,name FROM roles WHERE is_active=1 ORDER BY name"),
       db.execute("SELECT code,name FROM permissions ORDER BY code"),
-      db.execute("SELECT r.code AS roleCode,p.code AS permissionCode,rp.allowed FROM role_permissions rp JOIN roles r ON r.id=rp.role_id JOIN permissions p ON p.id=rp.permission_id WHERE r.is_active=1"),
+      db.execute(
+        `SELECT r.code AS roleCode,p.code AS permissionCode,
+          CASE WHEN r.code='admin' THEN TRUE ELSE COALESCE(rp.allowed,FALSE) END AS allowed
+         FROM roles r CROSS JOIN permissions p
+         LEFT JOIN role_permissions rp ON rp.role_id=r.id AND rp.permission_id=p.id
+         WHERE r.is_active=1`,
+      ),
     ]);
     return NextResponse.json({ roles, permissions, grants: rows });
   } catch {

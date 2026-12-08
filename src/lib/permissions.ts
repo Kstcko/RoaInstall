@@ -3,7 +3,18 @@
 import "server-only";
 import { getDatabase } from "./db";
 
-export type RoleCode = "admin" | "store" | "user" | "head_technician";
+const supportedRoleCodes = [
+  "admin",
+  "store",
+  "user",
+  "head_technician",
+  "technician",
+  "intern",
+] as const;
+const supportedRoleCodeSet: ReadonlySet<string> = new Set(supportedRoleCodes);
+const supportedRoleCodePlaceholders = supportedRoleCodes.map(() => "?").join(",");
+
+export type RoleCode = (typeof supportedRoleCodes)[number];
 export type PermissionCode =
   | "dashboard.view"
   | "jobs.view"
@@ -17,17 +28,36 @@ export type PermissionCode =
   | "trash.permanent_delete"
   | "users.manage";
 
+type RolePermissionRow = {
+  role: string;
+  code: PermissionCode;
+  allowed: number | null;
+};
+
+export function resolvePermissions(
+  role: string,
+  permissions: readonly RolePermissionRow[],
+): PermissionCode[] {
+  if (!supportedRoleCodeSet.has(role)) return [];
+  if (role === "admin") return permissions.map((permission) => permission.code);
+  return permissions
+    .filter((permission) => permission.allowed === 1)
+    .map((permission) => permission.code);
+}
+
 export async function getUserPermissions(userId: string): Promise<PermissionCode[]> {
   const [rows] = await getDatabase().execute(
-    `SELECT p.code
+    `SELECT r.code AS role,p.code,rp.allowed
      FROM users u
      JOIN roles r ON r.id = u.role_id
-     JOIN role_permissions rp ON rp.role_id = u.role_id
-     JOIN permissions p ON p.id = rp.permission_id
-     WHERE u.id = ? AND u.is_active = 1 AND r.is_active = 1 AND rp.allowed = 1`,
-    [userId],
+     CROSS JOIN permissions p
+     LEFT JOIN role_permissions rp ON rp.role_id = u.role_id AND rp.permission_id = p.id
+     WHERE u.id = ? AND u.is_active = 1 AND r.is_active = 1
+       AND r.code IN (${supportedRoleCodePlaceholders})`,
+    [userId, ...supportedRoleCodes],
   );
-  return (rows as { code: PermissionCode }[]).map((row) => row.code);
+  const permissions = rows as RolePermissionRow[];
+  return permissions.length ? resolvePermissions(permissions[0].role, permissions) : [];
 }
 
 export async function hasPermission(
@@ -35,20 +65,21 @@ export async function hasPermission(
   permission: PermissionCode,
 ): Promise<boolean> {
   const [rows] = await getDatabase().execute(
-      `SELECT rp.allowed
-       FROM users u
-       JOIN roles r ON r.id = u.role_id
-       JOIN role_permissions rp ON rp.role_id = u.role_id
-       JOIN permissions p ON p.id = rp.permission_id
-       WHERE u.id = ?
-         AND u.is_active = 1
-         AND r.is_active = 1
-         AND p.code = ?
-       LIMIT 1`,
-      [userId, permission],
+    `SELECT 1 AS allowed
+     FROM users u
+     JOIN roles r ON r.id = u.role_id
+     JOIN permissions p ON p.code = ?
+     LEFT JOIN role_permissions rp ON rp.role_id = u.role_id AND rp.permission_id = p.id
+     WHERE u.id = ?
+       AND u.is_active = 1
+       AND r.is_active = 1
+       AND r.code IN (${supportedRoleCodePlaceholders})
+       AND (r.code = 'admin' OR rp.allowed = 1)
+     LIMIT 1`,
+    [permission, userId, ...supportedRoleCodes],
   );
 
-  return Array.isArray(rows) && rows.length === 1 && (rows[0] as { allowed: number }).allowed === 1;
+  return Array.isArray(rows) && rows.length === 1;
 }
 
 
