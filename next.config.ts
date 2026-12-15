@@ -8,9 +8,13 @@ const nextConfig: NextConfig = {
       { protocol: "https", hostname: "www.rayong-oa.com", pathname: "/logo/**" },
     ],
   },
+  async redirects() {
+    return [
+      { source: "/", destination: "/login", permanent: false },
+    ];
+  },
   async rewrites() {
     return [
-      { source: "/", destination: "/Login.html" },
       { source: "/login", destination: "/Login.html" },
       { source: "/register", destination: "/Register.html" },
       { source: "/profile", destination: "/Profile.html" },
