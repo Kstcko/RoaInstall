@@ -27,9 +27,9 @@ export async function GET(_request: Request, context: { params: Promise<{ jobId:
     if (!(jobs as { id: string }[]).length) return NextResponse.json({ error: "ไม่พบงาน" }, { status: 404 });
     const [history] = await db.execute(
       `SELECT l.id,l.old_status AS oldStatus,l.new_status AS newStatus,
-        l.changed_at AS changedAt,l.reauthenticated,u.display_name AS changedBy
-       FROM job_status_logs l JOIN users u ON u.id=l.changed_by_user_id
-       WHERE l.job_id=? ORDER BY l.changed_at DESC,l.id DESC LIMIT 100`,
+        l.created_at AS changedAt,FALSE AS reauthenticated,u.display_name AS changedBy
+       FROM job_status_logs l JOIN users u ON u.id=l.changed_by
+       WHERE l.job_id=? ORDER BY l.created_at DESC,l.id DESC LIMIT 100`,
       [jobId],
     );
     return NextResponse.json({ history });
@@ -108,7 +108,10 @@ export async function PATCH(request: Request, context: { params: Promise<{ jobId
       }
       if (current.status !== next) {
         await connection.execute("UPDATE install_jobs SET status=?,updated_by=? WHERE id=?", [next, user.id, jobId]);
-        await connection.execute("INSERT INTO job_status_logs (id,job_id,old_status,new_status,changed_by_user_id,reauthenticated) VALUES (?,?,?,?,?,?)", [randomUUID(), jobId, current.status, next, user.id, reauthenticated]);
+        await connection.execute(
+          "INSERT INTO job_status_logs (id,job_id,old_status,new_status,changed_by,job_number_snapshot) VALUES (?,?,?,?,?,?)",
+          [randomUUID(), jobId, current.status, next, user.id, current.jobNumber],
+        );
         const recipients = [...new Set([
           current.createdBy,
           current.supervisorId,
