@@ -14,6 +14,7 @@ import {
 vi.mock("@/lib/db", () => ({ getDatabase: vi.fn() }));
 
 type HistoryRow = {
+  userId: string | null;
   emailAttempted: string;
   ipAddress: string | null;
   success: number;
@@ -28,20 +29,22 @@ function installFakeDatabase() {
       let matches = history.filter((row) => row.success === 0);
       if (query.includes("ip_address=?")) {
         matches = matches.filter((row) => row.ipAddress === values[0]);
+      } else if (query.includes("WHERE user_id=?")) {
+        const userId = String(values[0]);
+        const allForUser = history.filter((row) => row.userId === userId);
+        const resetIndex = allForUser.reduce((last, row, index) => row.success === 1 ? index : last, -1);
+        matches = allForUser.slice(resetIndex + 1).filter((row) => row.success === 0);
       } else {
         const email = String(values[0]);
-        const lastSuccess = history
-          .filter((row) => row.emailAttempted === email && row.success === 1)
-          .length;
         const allForEmail = history.filter((row) => row.emailAttempted === email);
         const resetIndex = allForEmail.reduce((last, row, index) => row.success === 1 ? index : last, -1);
         matches = allForEmail.slice(resetIndex + 1).filter((row) => row.success === 0);
-        void lastSuccess;
       }
       return [[{ attempts: matches.length }], []];
     }
     if (query.includes("INSERT INTO login_attempts")) {
       history.push({
+        userId: values[1] == null ? null : String(values[1]),
         emailAttempted: String(values[2]),
         ipAddress: values[3] == null ? null : String(values[3]),
         success: Number(values[5]),
