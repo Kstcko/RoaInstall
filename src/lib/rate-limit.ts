@@ -37,7 +37,7 @@ export function getTrustedVercelClientIp(request: Request): string | null {
 export function getRateLimitKey(scope: string, identifier: string): string {
   const secret = process.env.AUTH_SECRET || "development-only-login-throttle-key";
   return createHmac("sha256", secret)
-    .update(`${scope}\\0${identifier.toLowerCase()}`)
+    .update(`${scope}\0${identifier.toLowerCase()}`)
     .digest("hex");
 }
 
