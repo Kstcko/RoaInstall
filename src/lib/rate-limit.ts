@@ -1,7 +1,7 @@
 // จำกัดการลองเข้าสู่ระบบโดยใช้ตารางประวัติ login_attempts ที่มีอยู่ใน TiDB
 // ไม่ลบประวัติเดิม และไม่ต้องสร้างตาราง rate limit เพิ่ม
 import "server-only";
-import { createHmac } from "node:crypto";
+import { createHmac, randomUUID } from "node:crypto";
 import { isIP } from "node:net";
 import type { PoolConnection } from "mysql2/promise";
 import { getDatabase } from "./db";
@@ -74,7 +74,7 @@ async function insertAttempt(
      (id,user_id,email_attempted,ip_address,user_agent,success,failure_reason)
      VALUES (?,?,?,?,?,?,?)`,
     [
-      crypto.randomUUID(),
+      randomUUID(),
       context.userId ?? null,
       context.emailAttempted.slice(0, 254),
       context.ipAddress ?? null,
