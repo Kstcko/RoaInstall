@@ -45,20 +45,30 @@ async function countRecentFailures(
   execute: (query: string, values: unknown[]) => Promise<unknown>,
   scope: "email" | "ip",
   identifier: string,
+  userId?: string | null,
 ): Promise<number> {
   const query = scope === "ip"
     ? `SELECT COUNT(*) AS attempts FROM login_attempts
        WHERE ip_address=? AND success=0
          AND attempted_at>=UTC_TIMESTAMP(3)-INTERVAL 15 MINUTE`
-    : `SELECT COUNT(*) AS attempts FROM login_attempts
-       WHERE email_attempted=? AND success=0
-         AND attempted_at>=UTC_TIMESTAMP(3)-INTERVAL 15 MINUTE
-         AND attempted_at>COALESCE(
-           (SELECT MAX(attempted_at) FROM login_attempts
-            WHERE email_attempted=? AND success=1),
-           '1970-01-01 00:00:00'
-         )`;
-  const values = scope === "ip" ? [identifier] : [identifier, identifier];
+    : userId
+      ? `SELECT COUNT(*) AS attempts FROM login_attempts
+         WHERE user_id=? AND success=0
+           AND attempted_at>=UTC_TIMESTAMP(3)-INTERVAL 15 MINUTE
+           AND attempted_at>COALESCE(
+             (SELECT MAX(attempted_at) FROM login_attempts
+              WHERE user_id=? AND success=1),
+             '1970-01-01 00:00:00'
+           )`
+      : `SELECT COUNT(*) AS attempts FROM login_attempts
+         WHERE email_attempted=? AND success=0
+           AND attempted_at>=UTC_TIMESTAMP(3)-INTERVAL 15 MINUTE
+           AND attempted_at>COALESCE(
+             (SELECT MAX(attempted_at) FROM login_attempts
+              WHERE email_attempted=? AND success=1),
+             '1970-01-01 00:00:00'
+           )`;
+  const values = scope === "ip" ? [identifier] : [userId ?? identifier, userId ?? identifier];
   const [rows] = await execute(query, values) as [AttemptCountRow[], unknown];
   return Number(rows[0]?.attempts ?? 0);
 }
@@ -125,6 +135,7 @@ export async function runLoginAttempt<T>(
         (query, values) => connection.execute(query, values),
         scope,
         identifier,
+        fallbackContext.userId,
       );
       if (attempts >= limit.maxAttempts) lockedKeys.push(limit.key);
     }
