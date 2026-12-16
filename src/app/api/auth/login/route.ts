@@ -53,11 +53,11 @@ export async function POST(request: Request) {
       ? getRateLimitKey("login", candidate.id)
       : clientIp
         ? null
-        : getRateLimitKey("login-unknown", "shared");
+        : getRateLimitKey("login-unknown", identifier);
     const limits = [
-      ...(accountKey ? [{ key: accountKey, maxAttempts: MAX_LOGIN_ATTEMPTS, clearOnSuccess: true }] : []),
+      ...(accountKey ? [{ key: accountKey, maxAttempts: MAX_LOGIN_ATTEMPTS, clearOnSuccess: true, scope: "email" as const }] : []),
       ...(clientIp
-        ? [{ key: getRateLimitKey("login-ip", clientIp), maxAttempts: MAX_IP_LOGIN_ATTEMPTS }]
+        ? [{ key: getRateLimitKey("login-ip", clientIp), maxAttempts: MAX_IP_LOGIN_ATTEMPTS, scope: "ip" as const }]
         : []),
     ];
     stage = "password_verification";
@@ -71,6 +71,11 @@ export async function POST(request: Request) {
       const user = (rows as { id: string; password_hash: string }[])[0];
       const passwordMatches = await verifyPassword(password, user?.password_hash ?? DUMMY_PASSWORD_HASH);
       return user && passwordMatches ? user : null;
+    }, {
+      emailAttempted: identifier,
+      userId: candidate?.id ?? null,
+      ipAddress: clientIp,
+      userAgent: request.headers.get("user-agent"),
     });
     if (result.status === "limited") {
       if (accountKey && result.limitKeys.includes(accountKey)) {
