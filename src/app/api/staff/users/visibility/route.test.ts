@@ -74,8 +74,16 @@ describe("POST /api/staff/users/visibility", () => {
       ["users.manage", actorId, "admin", "store", "user", "head_technician", "technician", "intern"],
     );
     expect(mocks.connection.execute).toHaveBeenCalledWith(
-      expect.stringContaining("INSERT INTO site_settings"),
-      ["1"],
+      expect.stringContaining("SELECT id,setting_value AS oldValue FROM site_settings"),
+      ["developer_visible_to_admins"],
+    );
+    expect(mocks.connection.execute).toHaveBeenCalledWith(
+      expect.stringContaining("INSERT INTO site_settings (id,setting_key,setting_value,description,updated_by)"),
+      [expect.any(String), "developer_visible_to_admins", "1", "แสดงข้อมูลผู้พัฒนาแก่ผู้ดูแลระบบ", actorId],
+    );
+    expect(mocks.connection.execute).toHaveBeenCalledWith(
+      expect.stringContaining("INSERT INTO site_setting_logs"),
+      [expect.any(String), expect.any(String), "developer_visible_to_admins", null, "1", actorId],
     );
     expect(mocks.writeAuditLog).toHaveBeenCalledWith(
       mocks.connection, actorId, "developer_visibility.changed", "setting",
