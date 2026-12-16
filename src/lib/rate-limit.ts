@@ -42,7 +42,7 @@ export function getRateLimitKey(scope: string, identifier: string): string {
 }
 
 async function countRecentFailures(
-  execute: (query: string, values: unknown[]) => Promise<unknown>,
+  execute: (query: string, values: (string | number | null)[]) => Promise<unknown>,
   scope: "email" | "ip",
   identifier: string,
   userId?: string | null,
