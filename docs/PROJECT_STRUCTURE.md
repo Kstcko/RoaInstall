@@ -29,7 +29,6 @@ RoaInstall is a Next.js application using TiDB Cloud through server-side Route H
 │   │   ├── globals.css          # App-wide base styles
 │   │   └── legacy-*.css         # Legacy styles imported by the root layout
 │   └── lib/                     # db, auth, permissions, csrf, rate-limit, audit, email, request helpers
-├── migrations/                  # Ordered SQL migrations (001–013; applied manually)
 ├── scripts/                     # Operational scripts (create-admin.mjs)
 ├── public/                      # Served frontend: 9 HTML pages + css/ + js/ (includes api-compat.js)
 ├── data/                        # Local protected data; user data and backups are not source files
@@ -54,7 +53,7 @@ External archive locations on this workstation:
 | API route handler | `src/app/api/<resource>/route.ts` |
 | Shared server/client utility | `src/lib/` |
 | Shared TypeScript type | `src/types/` or beside its only consumer |
-| SQL migration | `migrations/` with the next sequence number |
+| Database schema change | Reviewed SQL executed directly against the intended TiDB database |
 | Local maintenance script | `scripts/` |
 | Served frontend page/asset | `public/` (HTML, `public/css`, `public/js`) |
 | Repository development guidance | `AGENTS.md` |
@@ -63,15 +62,15 @@ External archive locations on this workstation:
 
 ## Database
 
-- Schema is defined by ordered migrations in `migrations/` (001–013). Migrations are applied manually after reviewing the target database; this project does not apply migrations automatically.
+- The actual TiDB database is the schema source of truth. SQL migration files are not stored in this repository; inspect the target database before making any schema change.
 - TLS certificate verification is enabled by default. Configuration is server-only and supports TiDB, MySQL, and MariaDB connection settings; SQL remains MySQL-family specific.
 - Current permission data is role-based. The `user` role remains a legacy alias; new role rows and individual-user overrides require a separately approved migration.
-- `site_settings` (key/value store, e.g. `developer_visible_to_admins`) and the `users.avatar` / `users.avatar_style` columns are created by migration 009. Migration 012 expands `users.avatar` to `MEDIUMTEXT`; migration 013 tracks announcement reads without duplicating inbox notifications.
-- Runtime code must not create or alter schema; schema changes belong in migrations.
+- The live TiDB schema includes `site_settings`, `users.avatar` / `users.avatar_style`, and per-user announcement read tracking. Verify these columns and tables directly in the intended TiDB database.
+- Runtime code must not create or alter schema. Schema changes are reviewed and executed directly in the intended TiDB database.
 
 ## Safety notes
 
 - `.env`, `.env.local`, database dumps, and runtime files under `data/` are not source files; do not expose or move them into Git.
-- Do not apply migrations to Production, and do not commit, push, or deploy without explicit authorization.
+- Do not modify Production schema during Preview work, and do not commit, push, or deploy outside the explicitly authorized Preview branch.
 - The HTML frontend in `public/` is part of the current application. Do not convert it to JSX or redesign it; preserve its behavior and the API Compatibility Layer.
 - Root Legacy sources and Kilo plans are archived outside the repository and must not be treated as Next.js runtime dependencies.
