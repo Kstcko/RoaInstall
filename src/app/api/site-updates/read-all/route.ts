@@ -10,6 +10,9 @@ export async function POST(request: Request) {
   try {
     const user = await getCurrentUser();
     if (!user) return NextResponse.json({ error: "กรุณาเข้าสู่ระบบ" }, { status: 401 });
+    if (user.role === "intern") {
+      return NextResponse.json({ error: "Intern ไม่สามารถแก้ไขข้อมูลได้" }, { status: 403 });
+    }
     await requirePermission(user.id, "dashboard.view");
 
     if (!(await validateCsrfToken(request))) {
@@ -21,9 +24,9 @@ export async function POST(request: Request) {
     try {
       await connection.beginTransaction();
       await connection.execute(
-        `INSERT IGNORE INTO site_update_reads (user_id, site_update_id)
-         SELECT ?, id
-         FROM site_updates WHERE is_published = 1`,
+        `INSERT IGNORE INTO site_update_reads (id,user_id,update_id)
+         SELECT UUID(),?,id
+         FROM site_updates WHERE is_published=1 AND deleted_at IS NULL`,
         [user.id],
       );
       await writeAuditLog(connection, user.id, "site_update.read_all", "site_update", null, {});

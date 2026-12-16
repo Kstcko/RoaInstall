@@ -1,4 +1,5 @@
 // ไฟล์นี้ทำเครื่องหมายประกาศรายฉบับว่าอ่านแล้ว
+import { randomUUID } from "node:crypto";
 import { NextResponse } from "next/server";
 import { getCurrentUser } from "@/lib/auth";
 import { getDatabase } from "@/lib/db";
@@ -12,6 +13,9 @@ export async function POST(_request: Request, context: RouteContext) {
   try {
     const user = await getCurrentUser();
     if (!user) return NextResponse.json({ error: "กรุณาเข้าสู่ระบบ" }, { status: 401 });
+    if (user.role === "intern") {
+      return NextResponse.json({ error: "Intern ไม่สามารถแก้ไขข้อมูลได้" }, { status: 403 });
+    }
     await requirePermission(user.id, "dashboard.view");
 
     const { id } = await context.params;
@@ -28,7 +32,7 @@ export async function POST(_request: Request, context: RouteContext) {
     try {
       await connection.beginTransaction();
       const [updates] = await connection.execute(
-        "SELECT id FROM site_updates WHERE id=? AND is_published=1 FOR UPDATE",
+        "SELECT id FROM site_updates WHERE id=? AND is_published=1 AND deleted_at IS NULL FOR UPDATE",
         [id],
       );
       if (!(updates as { id: string }[]).length) {
@@ -36,8 +40,8 @@ export async function POST(_request: Request, context: RouteContext) {
         return NextResponse.json({ error: "ไม่พบประกาศ" }, { status: 404 });
       }
       await connection.execute(
-        "INSERT IGNORE INTO site_update_reads (user_id, site_update_id) VALUES (?,?)",
-        [user.id, id],
+        "INSERT IGNORE INTO site_update_reads (id,user_id,update_id) VALUES (?,?,?)",
+        [randomUUID(), user.id, id],
       );
       await writeAuditLog(connection, user.id, "site_update.read", "site_update", id, {});
       await connection.commit();

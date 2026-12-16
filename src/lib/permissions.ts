@@ -11,8 +11,40 @@ const supportedRoleCodes = [
   "technician",
   "intern",
 ] as const;
+export const ASSIGNABLE_ROLE_CODES = ["technician", "user"] as const;
+const assignableRoleCodeSet: ReadonlySet<string> = new Set(ASSIGNABLE_ROLE_CODES);
 const supportedRoleCodeSet: ReadonlySet<string> = new Set(supportedRoleCodes);
 const supportedRoleCodePlaceholders = supportedRoleCodes.map(() => "?").join(",");
+const progressPermissionCodes = [
+  "progress.view",
+  "progress.create",
+  "progress.update",
+  "progress.delete",
+  "progress.restore",
+  "progress.change_status",
+] as const;
+const roleDeniedPermissions: Partial<Record<RoleCode, ReadonlySet<PermissionCode>>> = {
+  store: new Set(["jobs.assign_supervisor", "users.manage"]),
+  head_technician: new Set([
+    "jobs.delete",
+    "trash.view",
+    "trash.restore",
+    "trash.permanent_delete",
+    "users.manage",
+  ]),
+  technician: new Set([
+    "jobs.create",
+    "jobs.update",
+    "jobs.delete",
+    "jobs.assign_supervisor",
+    "trash.view",
+    "trash.restore",
+    "trash.permanent_delete",
+    "users.manage",
+    "progress.delete",
+    "progress.restore",
+  ]),
+};
 
 export type RoleCode = (typeof supportedRoleCodes)[number];
 export type PermissionCode =
@@ -26,38 +58,167 @@ export type PermissionCode =
   | "trash.view"
   | "trash.restore"
   | "trash.permanent_delete"
-  | "users.manage";
+  | "users.manage"
+  | (typeof progressPermissionCodes)[number];
+
+const allPermissionCodes: readonly PermissionCode[] = [
+  "dashboard.view",
+  "jobs.view",
+  "jobs.create",
+  "jobs.update",
+  "jobs.delete",
+  "jobs.change_status",
+  "jobs.assign_supervisor",
+  "trash.view",
+  "trash.restore",
+  "trash.permanent_delete",
+  "users.manage",
+  ...progressPermissionCodes,
+];
+const internAllowedPermissions: ReadonlySet<PermissionCode> = new Set([
+  "dashboard.view",
+  "jobs.view",
+  "progress.view",
+]);
+const hardDeniedPermissions: Partial<Record<RoleCode, ReadonlySet<PermissionCode>>> = {
+  head_technician: new Set([
+    "jobs.update",
+    "jobs.delete",
+    "trash.view",
+    "trash.restore",
+    "trash.permanent_delete",
+  ]),
+  technician: new Set([
+    "jobs.create",
+    "jobs.update",
+    "jobs.delete",
+    "jobs.change_status",
+    "jobs.assign_supervisor",
+    "trash.restore",
+    "trash.permanent_delete",
+    "users.manage",
+  ]),
+};
+
+export function isKnownPermissionCode(permission: string): permission is PermissionCode {
+  return allPermissionCodes.includes(permission as PermissionCode);
+}
+
+const roleDefaultPermissions: Partial<Record<RoleCode, ReadonlySet<PermissionCode>>> = {
+  admin: new Set(progressPermissionCodes),
+  head_technician: new Set(progressPermissionCodes),
+  technician: new Set([
+    "progress.view",
+    "progress.create",
+    "progress.update",
+    "progress.change_status",
+  ]),
+  intern: new Set(["progress.view"]),
+};
+
+export function isSupportedRoleCode(role: string): role is RoleCode {
+  return supportedRoleCodeSet.has(role);
+}
+
+export function isAssignableRoleCode(role: string): role is (typeof ASSIGNABLE_ROLE_CODES)[number] {
+  return assignableRoleCodeSet.has(role);
+}
+
+function isHardDeniedForRole(role: RoleCode, permission: PermissionCode): boolean {
+  if (role === "intern") return !internAllowedPermissions.has(permission);
+  return Boolean(hardDeniedPermissions[role]?.has(permission));
+}
+
+export function isPermissionAllowedForRole(role: string, permission: PermissionCode): boolean {
+  if (!isSupportedRoleCode(role) || !isKnownPermissionCode(permission)) return false;
+  if (isHardDeniedForRole(role, permission)) return false;
+  return role === "admin" || !roleDeniedPermissions[role]?.has(permission);
+}
+
+export function isPermissionOverrideAllowedForRole(role: string, permission: PermissionCode): boolean {
+  if (!isSupportedRoleCode(role) || !isKnownPermissionCode(permission)) return false;
+  return !isHardDeniedForRole(role, permission);
+}
+
+export function isRolePermissionGrantedByDefault(role: string, permission: PermissionCode): boolean {
+  return isSupportedRoleCode(role) && Boolean(roleDefaultPermissions[role]?.has(permission));
+}
 
 type RolePermissionRow = {
   role: string;
-  code: PermissionCode;
+  code: PermissionCode | null;
   allowed: number | null;
+  overrideAllowed?: number | null;
 };
 
 export function resolvePermissions(
   role: string,
   permissions: readonly RolePermissionRow[],
 ): PermissionCode[] {
-  if (!supportedRoleCodeSet.has(role)) return [];
-  if (role === "admin") return permissions.map((permission) => permission.code);
-  return permissions
-    .filter((permission) => permission.allowed === 1)
-    .map((permission) => permission.code);
+  if (!isSupportedRoleCode(role)) return [];
+  const rolePermissions = permissions.filter((permission) => permission.role === role);
+  const roleDefaults = roleDefaultPermissions[role] || new Set<PermissionCode>();
+  const roleGrants = new Set(
+    rolePermissions
+      .flatMap((permission) =>
+        permission.code !== null && permission.allowed === 1 ? [permission.code] : []),
+  );
+  const userOverrides = new Map<PermissionCode, number>();
+
+  for (const permission of rolePermissions) {
+    if (permission.code === null) continue;
+    if (permission.overrideAllowed === 0) {
+      userOverrides.set(permission.code, 0);
+    } else if (permission.overrideAllowed === 1 && !userOverrides.has(permission.code)) {
+      userOverrides.set(permission.code, 1);
+    }
+  }
+
+  const permissionCodes = new Set<PermissionCode>([
+    ...roleDefaults,
+    ...rolePermissions
+      .map((permission) => permission.code)
+      .filter((permission): permission is PermissionCode => permission !== null),
+  ]);
+  return [...permissionCodes].filter((permission) => {
+    if (!isKnownPermissionCode(permission)) return false;
+    if (role === "admin") return true;
+    if (isHardDeniedForRole(role, permission)) return false;
+
+    const userOverride = userOverrides.get(permission);
+    if (userOverride === 0) return false;
+    if (userOverride === 1) return true;
+    if (!isPermissionAllowedForRole(role, permission)) return false;
+    return roleDefaults.has(permission) || roleGrants.has(permission);
+  });
 }
 
 export async function getUserPermissions(userId: string): Promise<PermissionCode[]> {
   const [rows] = await getDatabase().execute(
-    `SELECT r.code AS role,p.code,rp.allowed
+    `SELECT r.code AS role,p.code,rp.allowed,
+       CASE WHEN upo.status='approved' AND upo.revoked_at IS NULL
+         AND (upo.expires_at IS NULL OR upo.expires_at > UTC_TIMESTAMP(3))
+         THEN upo.allowed ELSE NULL END AS overrideAllowed
      FROM users u
      JOIN roles r ON r.id = u.role_id
-     CROSS JOIN permissions p
+     LEFT JOIN permissions p ON TRUE
      LEFT JOIN role_permissions rp ON rp.role_id = u.role_id AND rp.permission_id = p.id
+     LEFT JOIN user_permission_overrides upo ON upo.user_id = u.id AND upo.permission_id = p.id
      WHERE u.id = ? AND u.is_active = 1 AND r.is_active = 1
        AND r.code IN (${supportedRoleCodePlaceholders})`,
     [userId, ...supportedRoleCodes],
   );
   const permissions = rows as RolePermissionRow[];
-  return permissions.length ? resolvePermissions(permissions[0].role, permissions) : [];
+  if (!permissions.length) return [];
+
+  const role = permissions[0].role;
+  const knownCatalogCodes = new Set(
+    permissions.flatMap((permission) => permission.code === null ? [] : [permission.code]),
+  );
+  const missingKnownPermissions = allPermissionCodes
+    .filter((code) => !knownCatalogCodes.has(code))
+    .map((code) => ({ role, code, allowed: null, overrideAllowed: null }));
+  return resolvePermissions(role, [...permissions, ...missingKnownPermissions]);
 }
 
 export async function hasPermission(
@@ -65,21 +226,34 @@ export async function hasPermission(
   permission: PermissionCode,
 ): Promise<boolean> {
   const [rows] = await getDatabase().execute(
-    `SELECT 1 AS allowed
+    `SELECT r.code AS role,COALESCE(rp.allowed,0) AS allowed,
+       CASE WHEN upo.status='approved' AND upo.revoked_at IS NULL
+         AND (upo.expires_at IS NULL OR upo.expires_at > UTC_TIMESTAMP(3))
+         THEN upo.allowed ELSE NULL END AS overrideAllowed
      FROM users u
      JOIN roles r ON r.id = u.role_id
-     JOIN permissions p ON p.code = ?
+     LEFT JOIN permissions p ON p.code = ?
      LEFT JOIN role_permissions rp ON rp.role_id = u.role_id AND rp.permission_id = p.id
+     LEFT JOIN user_permission_overrides upo ON upo.user_id = u.id AND upo.permission_id = p.id
      WHERE u.id = ?
        AND u.is_active = 1
        AND r.is_active = 1
        AND r.code IN (${supportedRoleCodePlaceholders})
-       AND (r.code = 'admin' OR rp.allowed = 1)
      LIMIT 1`,
     [permission, userId, ...supportedRoleCodes],
   );
 
-  return Array.isArray(rows) && rows.length === 1;
+  const row = (rows as {
+    role: string;
+    allowed: number | null;
+    overrideAllowed: number | null;
+  }[])[0];
+  return Boolean(row && resolvePermissions(row.role, [{
+    role: row.role,
+    code: permission,
+    allowed: row.allowed,
+    overrideAllowed: row.overrideAllowed,
+  }]).includes(permission));
 }
 
 

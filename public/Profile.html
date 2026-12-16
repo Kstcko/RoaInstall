@@ -30,12 +30,21 @@
       <section class="p-section p-personal">
         <div class="p-heading">
           <h2>ข้อมูลส่วนตัว</h2>
-          <button id="editProfileButton" class="btn light-button" type="button">แก้ไขชื่อ</button>
+          <button id="editProfileButton" class="btn light-button" type="button">แก้ไขข้อมูล</button>
         </div>
         <div class="p-item"><strong>ชื่อ</strong><span id="profileName">-</span></div>
         <form id="profileForm" class="p-form" hidden>
           <label class="p-field" for="displayNameInput">ชื่อที่แสดง
             <input id="displayNameInput" name="displayName" type="text" maxlength="160" autocomplete="name" required>
+          </label>
+          <label class="p-field" for="emailInput">อีเมล
+            <input id="emailInput" name="email" type="email" maxlength="254" autocomplete="email" required>
+          </label>
+          <label class="p-field" for="phoneInput">เบอร์โทรศัพท์
+            <input id="phoneInput" name="phone" type="tel" maxlength="30" autocomplete="tel">
+          </label>
+          <label class="p-field" for="currentProfilePasswordInput">รหัสผ่านปัจจุบัน (กรอกเมื่อเปลี่ยนอีเมลหรือเบอร์โทรศัพท์)
+            <input id="currentProfilePasswordInput" name="currentPassword" type="password" autocomplete="current-password">
           </label>
           <div class="form-actions">
             <button id="cancelProfileButton" class="btn light-button" type="button">ยกเลิก</button>
@@ -47,7 +56,8 @@
       <section class="p-section p-contact">
         <h2>ข้อมูลติดต่อ</h2>
         <div class="p-item"><strong>อีเมล</strong><span id="profileEmail">-</span></div>
-        <p class="p-note"><i class="bi bi-shield-lock"></i> ข้อมูลอีเมลแก้ไขได้โดยผู้ดูแลระบบเท่านั้น</p>
+        <div class="p-item"><strong>เบอร์โทรศัพท์</strong><span id="profilePhone">-</span></div>
+        <p class="p-note"><i class="bi bi-shield-lock"></i> ยืนยันรหัสผ่านปัจจุบันเมื่อต้องการเปลี่ยนข้อมูลติดต่อ</p>
       </section>
 
       <section class="p-section p-password">

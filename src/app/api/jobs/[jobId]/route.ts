@@ -3,10 +3,15 @@ import { randomUUID } from "node:crypto";
 import { NextResponse } from "next/server";
 import { getCurrentUser } from "@/lib/auth";
 import { getDatabase } from "@/lib/db";
-import { canAssignSupervisor, requirePermission } from "@/lib/permissions";
+import { ASSIGNABLE_ROLE_CODES, canAssignSupervisor, requirePermission } from "@/lib/permissions";
 import { isIsoDate, readJsonObject } from "@/lib/request";
 import { writeAuditLog } from "@/lib/audit";
 import { validateCsrfToken } from "@/lib/csrf";
+import {
+  hasItemMachineDetailsChanged,
+  saveItemAssignment,
+  validateItemAssignees,
+} from "@/lib/item-assignments";
 
 type Context = { params: Promise<{ jobId: string }> };
 const uuidPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
@@ -25,12 +30,11 @@ export async function GET(_request: Request, context: Context) {
     if (!uuidPattern.test(jobId)) return NextResponse.json({ error: "รหัสงานไม่ถูกต้อง" }, { status: 400 });
     const [rows] = await getDatabase().execute(
       `SELECT j.id,j.job_number AS jobNumber,j.job_name AS jobName,
-        j.supervisor_user_id AS supervisorId,j.assistant_user_id AS assistantId,
-        s.display_name AS supervisor,a.display_name AS assistant,
+        j.supervisor_id AS supervisorId,j.installation_assistant_name AS assistant,
+        s.display_name AS supervisor,
         j.job_created_date AS createdDate,j.delivery_date AS deliveryDate,j.status,
         j.created_at AS createdAt,j.updated_at AS updatedAt
-       FROM install_jobs j LEFT JOIN users s ON s.id=j.supervisor_user_id
-       LEFT JOIN users a ON a.id=j.assistant_user_id
+       FROM install_jobs j LEFT JOIN users s ON s.id=j.supervisor_id
        WHERE j.id=? AND j.deleted_at IS NULL LIMIT 1`,
       [jobId],
     );
@@ -60,21 +64,32 @@ export async function PATCH(request: Request, context: Context) {
     }
 
     const assigning = "supervisorId" in body || "assistantId" in body;
-    const editing = entries.some(([key]) => ["jobNumber", "jobName", "createdDate", "deliveryDate", "items"].includes(key));
+    const editingJobFields = entries.some(([key]) =>
+      ["jobNumber", "jobName", "createdDate", "deliveryDate"].includes(key));
+    const editingItems = "items" in body;
+    const editing = editingJobFields || editingItems;
     if (!assigning && !editing) return NextResponse.json({ error: "ไม่มีข้อมูลที่ต้องการแก้ไข" }, { status: 400 });
-    if (editing) await requirePermission(actor.id, "jobs.update");
+    if (actor.role === "technician") {
+      return NextResponse.json({ error: "Technician ไม่สามารถแก้ไขข้อมูลงานหรือรายการอุปกรณ์ได้" }, { status: 403 });
+    }
+    if (editingJobFields && actor.role === "head_technician") {
+      return NextResponse.json({ error: "Head Technician ไม่สามารถแก้ไขข้อมูล SO ได้" }, { status: 403 });
+    }
+    if (editingJobFields || (editingItems && actor.role !== "head_technician")) {
+      await requirePermission(actor.id, "jobs.update");
+    }
 
     const db = getDatabase();
     const connection = await db.getConnection();
     try {
       await connection.beginTransaction();
       const [rows] = await connection.execute(
-        `SELECT job_number AS jobNumber,job_name AS jobName,supervisor_user_id AS supervisorId,
-          assistant_user_id AS assistantId,job_created_date AS createdDate,delivery_date AS deliveryDate
+        `SELECT job_number AS jobNumber,job_name AS jobName,supervisor_id AS supervisorId,status,
+          installation_assistant_name AS assistantName,job_created_date AS createdDate,delivery_date AS deliveryDate
          FROM install_jobs WHERE id=? AND deleted_at IS NULL FOR UPDATE`,
         [jobId],
       );
-      const current = (rows as { jobNumber: string; jobName: string | null; supervisorId: string | null; assistantId: string | null; createdDate: string; deliveryDate: string }[])[0];
+      const current = (rows as { jobNumber: string; jobName: string | null; supervisorId: string; status: string; assistantName: string | null; createdDate: string; deliveryDate: string }[])[0];
       if (!current) {
         await connection.rollback();
         return NextResponse.json({ error: "ไม่พบงาน" }, { status: 404 });
@@ -82,20 +97,29 @@ export async function PATCH(request: Request, context: Context) {
 
       const jobNumber = body.jobNumber === undefined ? current.jobNumber : typeof body.jobNumber === "string" ? body.jobNumber.trim() : "";
       const jobName = body.jobName === undefined ? current.jobName : body.jobName === null ? null : typeof body.jobName === "string" ? body.jobName.trim() || null : "";
-      // supervisorId ว่าง/null = ยังไม่มอบหมายหัวหน้าช่าง
+      // The database requires every job to retain a valid supervisor.
       const supervisorId = body.supervisorId === undefined
-        ? (current.supervisorId?.toLowerCase() ?? null)
+        ? current.supervisorId.toLowerCase()
         : (body.supervisorId === null || body.supervisorId === "") ? null
         : typeof body.supervisorId === "string" ? body.supervisorId.toLowerCase() : "";
-      const assistantId = body.assistantId === undefined ? (current.assistantId?.toLowerCase() ?? null) : body.assistantId === null || body.assistantId === "" ? null : typeof body.assistantId === "string" ? body.assistantId.toLowerCase() : "";
+      const assistantId = body.assistantId === undefined || body.assistantId === null || body.assistantId === ""
+        ? null
+        : typeof body.assistantId === "string" ? body.assistantId.toLowerCase() : "";
       const createdDate = body.createdDate === undefined ? String(current.createdDate).slice(0, 10) : typeof body.createdDate === "string" ? body.createdDate : "";
       const deliveryDate = body.deliveryDate === undefined ? String(current.deliveryDate).slice(0, 10) : typeof body.deliveryDate === "string" ? body.deliveryDate : "";
-      if (!jobNumber || jobNumber.length > 100 || (jobName !== null && (typeof jobName !== "string" || jobName.length > 255)) || (supervisorId !== null && !uuidPattern.test(supervisorId)) || (assistantId !== null && !uuidPattern.test(assistantId)) || !isIsoDate(createdDate) || !isIsoDate(deliveryDate) || deliveryDate < createdDate) {
+      if (!jobNumber || jobNumber.length > 100 || (jobName !== null && (typeof jobName !== "string" || jobName.length > 255)) || !supervisorId || !uuidPattern.test(supervisorId) || (assistantId !== null && !uuidPattern.test(assistantId)) || !isIsoDate(createdDate) || !isIsoDate(deliveryDate) || deliveryDate < createdDate) {
         await connection.rollback();
         return NextResponse.json({ error: "กรุณาตรวจสอบเลขที่งาน ผู้รับผิดชอบ และวันที่" }, { status: 400 });
       }
 
-      let normalizedItems: { id: string | null; itemName: string; serialNumber: string | null; department: string | null; assignedUserId: string | null }[] | undefined;
+      let normalizedItems: {
+        id: string | null;
+        itemName: string;
+        serialNumber: string;
+        department: string | null;
+        assignedUserId: string | null;
+        assistantUserId: string | null;
+      }[] | undefined;
       if (body.items !== undefined) {
         if (!Array.isArray(body.items) || body.items.length > 100) {
           await connection.rollback();
@@ -108,16 +132,29 @@ export async function PATCH(request: Request, context: Context) {
           const serialNumber = typeof item.serialNumber === "string" ? item.serialNumber.trim() : "";
           const department = typeof item.department === "string" ? item.department.trim() : "";
           const assignedUserId = typeof item.assignedUserId === "string" && item.assignedUserId ? item.assignedUserId.toLowerCase() : null;
+          const assistantUserId = typeof item.assistantUserId === "string" && item.assistantUserId ? item.assistantUserId.toLowerCase() : null;
           const id = typeof item.id === "string" && item.id ? item.id.toLowerCase() : null;
-          if (!itemName || itemName.length > 255 || serialNumber.length > 160 || department.length > 160 ||
-              (assignedUserId && !uuidPattern.test(assignedUserId)) || (id && !uuidPattern.test(id))) return null;
-          return { id, itemName, serialNumber: serialNumber || null, department: department || null, assignedUserId };
+          if (!itemName || itemName.length > 255 || !serialNumber || serialNumber.length > 100 || department.length > 160 ||
+              (assignedUserId && !uuidPattern.test(assignedUserId)) || (assistantUserId && !uuidPattern.test(assistantUserId)) ||
+              (assistantUserId && !assignedUserId) || (id && !uuidPattern.test(id))) return null;
+          return { id, itemName, serialNumber, department: department || null, assignedUserId, assistantUserId };
         });
         if (parsedItems.some((item) => item === null)) {
           await connection.rollback();
           return NextResponse.json({ error: "กรุณาตรวจชื่ออุปกรณ์ Serial Number และแผนก" }, { status: 400 });
         }
-        normalizedItems = parsedItems as { id: string | null; itemName: string; serialNumber: string | null; department: string | null; assignedUserId: string | null }[];
+        normalizedItems = parsedItems as {
+          id: string | null;
+          itemName: string;
+          serialNumber: string;
+          department: string | null;
+          assignedUserId: string | null;
+          assistantUserId: string | null;
+        }[];
+        if (current.status === "done" && normalizedItems.length === 0) {
+          await connection.rollback();
+          return NextResponse.json({ error: "SO ที่เสร็จแล้วต้องมี S/N ที่ใช้งานอย่างน้อยหนึ่งรายการ" }, { status: 409 });
+        }
         const serials = normalizedItems.map((item) => item.serialNumber?.toLowerCase()).filter((value): value is string => Boolean(value));
         const itemIds = normalizedItems.map((item) => item.id?.toLowerCase()).filter((value): value is string => Boolean(value));
         if (new Set(serials).size !== serials.length || new Set(itemIds).size !== itemIds.length) {
@@ -128,74 +165,175 @@ export async function PATCH(request: Request, context: Context) {
 
       // ตรวจสิทธิ์มอบหมายเฉพาะเมื่อมีการเปลี่ยนแปลงจริง
       // ถ้าไม่มีการเปลี่ยน (ส่งค่าเดิมมา) ผู้ไม่มีสิทธิ์มอบหมายยังแก้ไขงานได้ตามปกติ
-      const supervisorChanged = supervisorId !== (current.supervisorId?.toLowerCase() ?? null);
-      const assistantChanged = assistantId !== (current.assistantId?.toLowerCase() ?? null);
-      // เปลี่ยนหัวหน้าช่างได้เฉพาะ Head Technician
-      if (supervisorChanged && !canAssignSupervisor(actor.role)) {
-        await connection.rollback();
-        return NextResponse.json({ error: "เฉพาะหัวหน้าช่างเท่านั้นที่มอบหมายหัวหน้าช่างได้" }, { status: 403 });
+      const supervisorSpecified = "supervisorId" in body;
+      const supervisorChanged = supervisorId !== current.supervisorId.toLowerCase();
+      const assistantChanged = "assistantId" in body;
+      if (supervisorSpecified) {
+        if (actor.role !== "admin" && !canAssignSupervisor(actor.role)) {
+          await connection.rollback();
+          return NextResponse.json({ error: "เฉพาะ Admin หรือ Head Technician เท่านั้นที่เปลี่ยนหัวหน้างานได้" }, { status: 403 });
+        }
+        await requirePermission(actor.id, "jobs.assign_supervisor");
       }
       // เปลี่ยนผู้ช่วย: ใช้สิทธิ์ jobs.assign_supervisor ตามนโยบายเดิม
       if (assistantChanged) {
         await requirePermission(actor.id, "jobs.assign_supervisor");
       }
 
-      if (supervisorChanged || assistantChanged) {
+      let assistantName = current.assistantName;
+      if (assistantChanged && assistantId) {
         const [people] = await connection.execute(
-          `SELECT u.id,r.code AS role FROM users u JOIN roles r ON r.id=u.role_id
-           WHERE u.is_active=1 AND r.is_active=1 AND (u.id=? OR u.id=?)`,
-          [supervisorId || "00000000-0000-4000-8000-000000000000", assistantId || "00000000-0000-4000-8000-000000000000"],
+          `SELECT u.id,u.display_name AS displayName,r.code AS role FROM users u JOIN roles r ON r.id=u.role_id
+           WHERE u.id=? AND u.is_active=1 AND u.suspended_at IS NULL AND u.deleted_at IS NULL
+             AND r.is_active=1 AND r.code IN (?,?)`,
+          [assistantId, ...ASSIGNABLE_ROLE_CODES],
         );
-        const activePeople = people as { id: string; role: string }[];
-        const supervisorOk = supervisorId === null || activePeople.some((person) => person.id.toLowerCase() === supervisorId && person.role === "head_technician");
-        const assistantOk = !assistantId || activePeople.some((person) => person.id.toLowerCase() === assistantId && person.role !== "head_technician");
-        if (!supervisorOk || !assistantOk) {
+        const assistant = (people as { id: string; displayName: string; role: string }[])[0];
+        if (!assistant) {
           await connection.rollback();
-          return NextResponse.json({ error: "หัวหน้าช่างหรือผู้ช่วยติดตั้งไม่ถูกต้อง" }, { status: 400 });
+          return NextResponse.json({ error: "ผู้ช่วยติดตั้งไม่ถูกต้อง" }, { status: 400 });
+        }
+        assistantName = assistant.displayName;
+      } else if (assistantChanged) {
+        assistantName = null;
+      }
+
+      if (supervisorChanged) {
+        const [supervisors] = await connection.execute(
+          `SELECT u.id FROM users u JOIN roles r ON r.id=u.role_id
+           WHERE u.id=? AND u.is_active=1 AND u.suspended_at IS NULL AND u.deleted_at IS NULL
+             AND r.is_active=1 AND r.code='head_technician'`,
+          [supervisorId],
+        );
+        if (!(supervisors as { id: string }[]).length) {
+          await connection.rollback();
+          return NextResponse.json({ error: "หัวหน้าช่างไม่ถูกต้อง" }, { status: 400 });
+        }
+      }
+
+      if (normalizedItems && current.status === "done") {
+        if (normalizedItems.length === 0 || normalizedItems.some((item) => !item.id)) {
+          await connection.rollback();
+          return NextResponse.json({ error: "SO ที่เสร็จแล้วต้องมี S/N ที่ใช้งานอยู่และเสร็จแล้วเท่านั้น" }, { status: 409 });
+        }
+        const [activeRows] = await connection.execute(
+          `SELECT id,status FROM install_job_items
+           WHERE job_id=? AND deleted_at IS NULL
+           ORDER BY id FOR UPDATE`,
+          [jobId],
+        );
+        const activeItems = activeRows as { id: string; status: string }[];
+        const activeById = new Map(activeItems.map((item) => [item.id.toLowerCase(), item]));
+        if (activeItems.length === 0 ||
+            normalizedItems.some((item) => activeById.get(item.id!.toLowerCase())?.status !== "done")) {
+          await connection.rollback();
+          return NextResponse.json({ error: "SO ที่เสร็จแล้วต้องมี S/N ที่ใช้งานอยู่และเสร็จแล้วเท่านั้น" }, { status: 409 });
         }
       }
 
       await connection.execute(
-        `UPDATE install_jobs SET job_number=?,job_name=?,supervisor_user_id=?,assistant_user_id=?,
-          job_created_date=?,delivery_date=?,updated_by_user_id=? WHERE id=?`,
-        [jobNumber, jobName, supervisorId, assistantId, createdDate, deliveryDate, actor.id, jobId],
+        `UPDATE install_jobs SET job_number=?,job_name=?,supervisor_id=?,installation_assistant_name=?,
+          job_created_date=?,delivery_date=?,updated_by=? WHERE id=?`,
+        [jobNumber, jobName, supervisorId, assistantName, createdDate, deliveryDate, actor.id, jobId],
       );
       if (normalizedItems) {
         const [existingRows] = await connection.execute(
-          "SELECT id,assigned_user_id AS assignedUserId FROM install_job_items WHERE job_id=? FOR UPDATE",
+          `SELECT i.id,i.item_name AS itemName,i.serial_number AS serialNumber,i.department,
+            i.status,
+            COALESCE(ia.main_assignee_id,i.assigned_user_id) AS assignedUserId,
+            ia.assistant_assignee_id AS assistantUserId
+           FROM install_job_items i LEFT JOIN item_assignments ia ON ia.item_id=i.id
+           WHERE i.job_id=? AND i.deleted_at IS NULL
+           ORDER BY i.id FOR UPDATE`,
           [jobId],
         );
-        const existing = existingRows as { id: string; assignedUserId: string | null }[];
-        const existingMap = new Map(existing.map((item) => [item.id.toLowerCase(), item.assignedUserId?.toLowerCase() ?? null]));
+        const existing = existingRows as {
+          id: string;
+          itemName: string;
+          serialNumber: string;
+          department: string | null;
+          status: string;
+          assignedUserId: string | null;
+          assistantUserId: string | null;
+        }[];
+        const existingMap = new Map(existing.map((item) => [item.id.toLowerCase(), item]));
         if (normalizedItems.some((item) => item.id && !existingMap.has(item.id))) {
           await connection.rollback();
           return NextResponse.json({ error: "พบรายการอุปกรณ์ที่ไม่ได้อยู่ในงานนี้" }, { status: 400 });
         }
-        const nextMap = new Map(normalizedItems.filter((item) => item.id).map((item) => [item.id!.toLowerCase(), item.assignedUserId?.toLowerCase() ?? null]));
-        const assignmentsChanged = existing.some((item) => (nextMap.get(item.id.toLowerCase()) || null) !== (item.assignedUserId?.toLowerCase() || null))
-          || normalizedItems.some((item) => !item.id && Boolean(item.assignedUserId));
+        if (["technician", "head_technician"].includes(actor.role) &&
+            hasItemMachineDetailsChanged(existing, normalizedItems)) {
+          await connection.rollback();
+          return NextResponse.json({ error: "ไม่มีสิทธิ์แก้ไขข้อมูลเครื่องจักร" }, { status: 403 });
+        }
+        const nextMap = new Map(normalizedItems.filter((item) => item.id).map((item) => [
+          item.id!.toLowerCase(),
+          { main: item.assignedUserId?.toLowerCase() ?? null, assistant: item.assistantUserId?.toLowerCase() ?? null },
+        ]));
+        const assignmentsChanged = existing.some((item) => {
+          const next = nextMap.get(item.id.toLowerCase());
+          return !next || next.main !== (item.assignedUserId?.toLowerCase() ?? null) ||
+            next.assistant !== (item.assistantUserId?.toLowerCase() ?? null);
+        }) || normalizedItems.some((item) => !item.id && Boolean(item.assignedUserId));
         if (assignmentsChanged) await requirePermission(actor.id, "jobs.assign_supervisor");
 
-        const assigneeIds = [...new Set(normalizedItems.map((item) => item.assignedUserId).filter((value): value is string => Boolean(value)))];
-        if (assigneeIds.length) {
-          const [people] = await connection.execute(
-            `SELECT u.id FROM users u JOIN roles r ON r.id=u.role_id
-             WHERE u.is_active=1 AND r.is_active=1 AND u.id IN (${assigneeIds.map(() => "?").join(",")})`,
-            assigneeIds,
-          );
-          if ((people as { id: string }[]).length !== assigneeIds.length) {
-            await connection.rollback();
-            return NextResponse.json({ error: "พบผู้รับผิดชอบที่ไม่มีสิทธิ์หรือปิดใช้งานแล้ว" }, { status: 400 });
-          }
+        const assigneeIds = [...new Set(normalizedItems.flatMap((item) => [item.assignedUserId, item.assistantUserId]).filter((value): value is string => Boolean(value)))];
+        if (!(await validateItemAssignees(connection, assigneeIds))) {
+          await connection.rollback();
+          return NextResponse.json({ error: "พบผู้รับผิดชอบที่ไม่มีสิทธิ์หรือปิดใช้งานแล้ว" }, { status: 400 });
         }
 
-        await connection.execute("DELETE FROM install_job_items WHERE job_id=?", [jobId]);
+        const retainedIds = new Set(normalizedItems.map((item) => item.id?.toLowerCase()).filter((itemId): itemId is string => Boolean(itemId)));
+        const deletionBatchId = randomUUID();
+        for (const existingItem of existing) {
+          if (!retainedIds.has(existingItem.id.toLowerCase())) {
+            await saveItemAssignment(connection, existingItem.id, existingItem.serialNumber, {
+              mainAssigneeId: null,
+              assistantAssigneeId: null,
+            }, actor.id);
+            await connection.execute(
+              `UPDATE install_job_items SET deleted_at=UTC_TIMESTAMP(3),deleted_by=?,
+                deletion_source='item',deletion_batch_id=?,updated_by=? WHERE id=?`,
+              [actor.id, deletionBatchId, actor.id, existingItem.id],
+            );
+          }
+        }
         for (const item of normalizedItems) {
-          await connection.execute(
-            `INSERT INTO install_job_items (id,job_id,item_name,serial_number,department,assigned_user_id)
-             VALUES (?,?,?,?,?,?)`,
-            [item.id || randomUUID(), jobId, item.itemName, item.serialNumber, item.department, item.assignedUserId],
+          const itemId = item.id || randomUUID();
+          const oldItem = item.id ? existingMap.get(item.id.toLowerCase()) : undefined;
+          if (oldItem) {
+            if (hasItemMachineDetailsChanged([oldItem], [item])) {
+              await connection.execute(
+                `UPDATE install_job_items SET item_name=?,serial_number=?,department=?,updated_by=?
+                 WHERE id=? AND deleted_at IS NULL`,
+                [item.itemName, item.serialNumber, item.department, actor.id, itemId],
+              );
+            }
+          } else {
+            await connection.execute(
+              `INSERT INTO install_job_items
+               (id,job_id,item_name,serial_number,department,created_by,updated_by)
+               VALUES (?,?,?,?,?,?,?)`,
+              [itemId, jobId, item.itemName, item.serialNumber, item.department, actor.id, actor.id],
+            );
+          }
+          await saveItemAssignment(connection, itemId, item.serialNumber, {
+            mainAssigneeId: item.assignedUserId,
+            assistantAssigneeId: item.assistantUserId,
+          }, actor.id);
+        }
+        if (current.status === "done") {
+          const [finalRows] = await connection.execute(
+            `SELECT id,status FROM install_job_items
+             WHERE job_id=? AND deleted_at IS NULL
+             ORDER BY id FOR UPDATE`,
+            [jobId],
           );
+          const finalItems = finalRows as { id: string; status: string }[];
+          if (finalItems.length === 0 || finalItems.some((item) => item.status !== "done")) {
+            await connection.rollback();
+            return NextResponse.json({ error: "SO ที่เสร็จแล้วต้องมี S/N ที่ใช้งานอยู่และเสร็จแล้วเท่านั้น" }, { status: 409 });
+          }
         }
         await writeAuditLog(connection, actor.id, "job.items_updated", "install_job", jobId, { itemCount: normalizedItems.length });
       }
@@ -205,7 +343,7 @@ export async function PATCH(request: Request, context: Context) {
     } catch (error) {
       await connection.rollback();
       if (error && typeof error === "object" && "code" in error && error.code === "ER_DUP_ENTRY") {
-        return NextResponse.json({ error: "เลขที่งานนี้มีอยู่แล้ว" }, { status: 409 });
+        return NextResponse.json({ error: "เลขที่งานหรือ Serial Number ซ้ำกับข้อมูลเดิม" }, { status: 409 });
       }
       throw error;
     } finally {

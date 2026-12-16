@@ -1,8 +1,10 @@
-// ไฟล์นี้ดึงผลการตรวจงานติดตั้งของงานเดียวส่งกลับไปให้หน้าเว็บ
 import { NextResponse } from "next/server";
 import { getCurrentUser } from "@/lib/auth";
 import { getDatabase } from "@/lib/db";
 import { requirePermission } from "@/lib/permissions";
+import { readJsonObject } from "@/lib/request";
+import { validateCsrfToken } from "@/lib/csrf";
+import { writeAuditLog } from "@/lib/audit";
 
 type Context = { params: Promise<{ jobId: string }> };
 const uuidPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
@@ -12,31 +14,87 @@ export async function GET(_request: Request, context: Context) {
     const user = await getCurrentUser();
     if (!user) return NextResponse.json({ error: "กรุณาเข้าสู่ระบบ" }, { status: 401 });
     await requirePermission(user.id, "jobs.view");
-    const { jobId } = await context.params;
-    if (!uuidPattern.test(jobId)) return NextResponse.json({ error: "รหัสงานไม่ถูกต้อง" }, { status: 400 });
+    const { jobId: itemId } = await context.params;
+    if (!uuidPattern.test(itemId)) return NextResponse.json({ error: "รหัส S/N ไม่ถูกต้อง" }, { status: 400 });
+
     const [rows] = await getDatabase().execute(
-      `SELECT r.id,r.job_id AS jobId,r.job_number AS jobNumber,r.checker_name AS checkerName,
-        r.specifications_checked AS specificationsChecked,r.neatness_checked AS neatnessChecked,
-        r.warranty_seal_applied AS warrantySealApplied,r.computer_type AS computerType,r.brand,
-        r.photos_json AS photos,r.created_at AS createdAt,
-        r.checker_user_id AS checkerUserId,j.supervisor_user_id AS supervisorId,j.assistant_user_id AS assistantId
-       FROM install_reports r JOIN install_jobs j ON j.id=r.job_id WHERE r.job_id=? LIMIT 1`,
-      [jobId],
+      `SELECT rs.id,rs.item_id AS itemId,rs.form_url AS formUrl,
+        rs.response_reference AS responseReference,rs.status,rs.submitted_at AS submittedAt,
+        rs.submitted_by AS submittedBy,rs.serial_number_snapshot AS serialNumber,
+        i.item_name AS itemName,j.id AS jobId,j.job_number AS jobNumber,j.job_name AS jobName,
+        j.supervisor_id AS supervisorId,
+        COALESCE(ia.main_assignee_id,i.assigned_user_id) AS mainAssigneeId,
+        ia.assistant_assignee_id AS assistantAssigneeId
+       FROM report_sessions rs
+       LEFT JOIN install_job_items i ON i.id=rs.item_id
+       LEFT JOIN install_jobs j ON j.id=i.job_id
+       LEFT JOIN item_assignments ia ON ia.item_id=i.id
+       WHERE rs.item_id=? LIMIT 1`,
+      [itemId],
     );
     const report = (rows as Record<string, unknown>[])[0];
-    if (!report) return NextResponse.json({ error: "ไม่พบรายงานติดตั้ง" }, { status: 404 });
-    if (user.role !== "admin" && report.checkerUserId !== user.id && report.supervisorId !== user.id && report.assistantId !== user.id) {
-      return NextResponse.json({ error: "ไม่มีสิทธิ์ดูรูปและรายละเอียด Report นี้" }, { status: 403 });
-    }
-    let parsedPhotos: { mime: string; data: string }[];
-    try {
-      parsedPhotos = typeof report.photos === "string" ? JSON.parse(report.photos) as { mime: string; data: string }[] : report.photos as { mime: string; data: string }[];
-    } catch {
-      return NextResponse.json({ error: "ข้อมูลรูปภาพในรายงานไม่ถูกต้อง" }, { status: 503 });
-    }
-    return NextResponse.json({ report: { ...report, photos: parsedPhotos.map((photo) => `data:${photo.mime};base64,${photo.data}`) } });
+    if (!report) return NextResponse.json({ error: "ไม่พบ Report session ของ S/N นี้" }, { status: 404 });
+    const allowed = user.role === "admin" || report.submittedBy === user.id ||
+      report.supervisorId === user.id || report.mainAssigneeId === user.id || report.assistantAssigneeId === user.id;
+    if (!allowed) return NextResponse.json({ error: "ไม่มีสิทธิ์ดู Report session นี้" }, { status: 403 });
+    return NextResponse.json({ report: { ...report, submitted: report.status === "submitted" } });
   } catch (error) {
     const status = error instanceof Error && error.message === "FORBIDDEN" ? 403 : 503;
-    return NextResponse.json({ error: status === 403 ? "ไม่มีสิทธิ์ดูรายงานติดตั้ง" : "โหลดรายงานติดตั้งไม่สำเร็จ" }, { status });
+    return NextResponse.json({ error: status === 403 ? "ไม่มีสิทธิ์ดูรายงานติดตั้ง" : "โหลด Report session ไม่สำเร็จ" }, { status });
+  }
+}
+
+export async function PATCH(request: Request, context: Context) {
+  let connection: Awaited<ReturnType<ReturnType<typeof getDatabase>["getConnection"]>> | undefined;
+  try {
+    const user = await getCurrentUser();
+    if (!user) return NextResponse.json({ error: "กรุณาเข้าสู่ระบบ" }, { status: 401 });
+    if (user.role !== "admin") return NextResponse.json({ error: "เฉพาะผู้ดูแลระบบยืนยันผล Microsoft Forms ได้" }, { status: 403 });
+    await requirePermission(user.id, "users.manage");
+    const { jobId: itemId } = await context.params;
+    if (!uuidPattern.test(itemId)) return NextResponse.json({ error: "รหัส S/N ไม่ถูกต้อง" }, { status: 400 });
+    const body = await readJsonObject(request);
+    const responseReference = typeof body?.responseReference === "string" ? body.responseReference.trim() : "";
+    if (!responseReference || responseReference.length > 255) {
+      return NextResponse.json({ error: "กรุณาระบุ Reference ของคำตอบ Microsoft Forms" }, { status: 400 });
+    }
+    if (!(await validateCsrfToken(request))) {
+      return NextResponse.json({ error: "CSRF token ไม่ถูกต้องหรือขาดหายไป" }, { status: 403 });
+    }
+
+    connection = await getDatabase().getConnection();
+    await connection.beginTransaction();
+    const [rows] = await connection.execute(
+      "SELECT id,status FROM report_sessions WHERE item_id=? FOR UPDATE",
+      [itemId],
+    );
+    const session = (rows as { id: string; status: string }[])[0];
+    if (!session) {
+      await connection.rollback();
+      return NextResponse.json({ error: "ไม่พบ Report session" }, { status: 404 });
+    }
+    if (session.status === "submitted") {
+      await connection.rollback();
+      return NextResponse.json({ error: "Report session นี้ยืนยันแล้ว" }, { status: 409 });
+    }
+    await connection.execute(
+      `UPDATE report_sessions
+       SET response_reference=?,status='submitted',submitted_by=?,submitted_at=UTC_TIMESTAMP(3)
+       WHERE id=? AND status='pending'`,
+      [responseReference, user.id, session.id],
+    );
+    await writeAuditLog(connection, user.id, "install_report.confirmed", "report_session", session.id, {
+      itemId,
+    });
+    await connection.commit();
+    return NextResponse.json({ ok: true, submitted: true });
+  } catch (error) {
+    if (connection) {
+      try { await connection.rollback(); } catch { /* The connection may already be closed. */ }
+    }
+    const status = error instanceof Error && error.message === "FORBIDDEN" ? 403 : 503;
+    return NextResponse.json({ error: status === 403 ? "ไม่มีสิทธิ์ยืนยันรายงานติดตั้ง" : "ยืนยัน Report session ไม่สำเร็จ" }, { status });
+  } finally {
+    connection?.release();
   }
 }

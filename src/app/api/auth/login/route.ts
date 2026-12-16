@@ -44,7 +44,7 @@ export async function POST(request: Request) {
     }
 
     const [identityRows] = await getDatabase().execute(
-      "SELECT id FROM users WHERE (username=? OR email=?) AND is_active=1 LIMIT 1",
+      "SELECT id FROM users WHERE (username=? OR email=?) AND is_active=1 AND suspended_at IS NULL AND deleted_at IS NULL LIMIT 1",
       [identifier, identifier],
     );
     const candidate = (identityRows as { id: string }[])[0];
@@ -64,7 +64,8 @@ export async function POST(request: Request) {
     const result = await runLoginAttempt(limits, async (connection) => {
       const [rows] = await connection.execute(
         `SELECT u.id,u.password_hash FROM users u JOIN roles r ON r.id=u.role_id
-         WHERE (u.username=? OR u.email=?) AND u.is_active=1 AND r.is_active=1 LIMIT 1`,
+         WHERE (u.username=? OR u.email=?) AND u.is_active=1
+           AND u.suspended_at IS NULL AND u.deleted_at IS NULL AND r.is_active=1 LIMIT 1`,
         [identifier, identifier],
       );
       const user = (rows as { id: string; password_hash: string }[])[0];

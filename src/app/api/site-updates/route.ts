@@ -15,17 +15,18 @@ export async function GET() {
     await requirePermission(user.id, "dashboard.view");
     const db = getDatabase();
     const [rows] = await db.execute(
-      `SELECT u.id,u.title,u.body,u.category,u.created_at AS createdAt,a.display_name AS author,
-        (r.site_update_id IS NOT NULL) AS isRead
-       FROM site_updates u JOIN users a ON a.id=u.published_by_user_id
-       LEFT JOIN site_update_reads r ON r.site_update_id=u.id AND r.user_id=?
-       WHERE u.is_published=1 ORDER BY u.created_at DESC LIMIT 20`,
+      `SELECT u.id,u.title,u.content,u.update_type AS updateType,
+        u.created_at AS createdAt,a.display_name AS author,(r.update_id IS NOT NULL) AS isRead
+       FROM site_updates u JOIN users a ON a.id=u.created_by
+       LEFT JOIN site_update_reads r ON r.update_id=u.id AND r.user_id=?
+       WHERE u.is_published=1 AND u.deleted_at IS NULL
+       ORDER BY u.created_at DESC LIMIT 20`,
       [user.id],
     );
     const [counts] = await db.execute(
       `SELECT COUNT(*) AS unread FROM site_updates u
-       LEFT JOIN site_update_reads r ON r.site_update_id=u.id AND r.user_id=?
-       WHERE u.is_published=1 AND r.site_update_id IS NULL`,
+       LEFT JOIN site_update_reads r ON r.update_id=u.id AND r.user_id=?
+       WHERE u.is_published=1 AND u.deleted_at IS NULL AND r.update_id IS NULL`,
       [user.id],
     );
     return NextResponse.json({
@@ -52,9 +53,10 @@ export async function POST(request: Request) {
     }
 
     const title = typeof body.title === "string" ? body.title.trim() : "";
-    const text = typeof body.body === "string" ? body.body.trim() : "";
-    const category = typeof body.category === "string" ? body.category.trim() : "general";
-    if (!title || title.length > 180 || !text || text.length > 5000 || !/^[a-z0-9_-]{1,40}$/i.test(category)) {
+    const content = typeof body.content === "string" ? body.content.trim() : "";
+    const updateType = typeof body.updateType === "string" ? body.updateType : "announcement";
+    const updateTypes = new Set(["feature", "improvement", "maintenance", "announcement"]);
+    if (!title || title.length > 255 || !content || content.length > 5000 || !updateTypes.has(updateType)) {
       return NextResponse.json({ error: "กรุณาตรวจชื่อ ประเภท และเนื้อหาประกาศ" }, { status: 400 });
     }
     const connection = await getDatabase().getConnection();
@@ -62,10 +64,10 @@ export async function POST(request: Request) {
     try {
       await connection.beginTransaction();
       await connection.execute(
-        "INSERT INTO site_updates (id,title,body,category,is_published,published_by_user_id) VALUES (?,?,?,?,TRUE,?)",
-        [updateId, title, text, category, user.id],
+        "INSERT INTO site_updates (id,title,content,update_type,is_published,published_at,created_by,updated_by) VALUES (?,?,?,?,TRUE,UTC_TIMESTAMP(3),?,?)",
+        [updateId, title, content, updateType, user.id, user.id],
       );
-      await writeAuditLog(connection, user.id, "site_update.published", "site_update", updateId, { category });
+      await writeAuditLog(connection, user.id, "site_update.published", "site_update", updateId, { updateType });
       await connection.commit();
     } catch (error) {
       await connection.rollback();

@@ -149,23 +149,19 @@ describe("legacy API compatibility adapter", () => {
     });
   });
 
-  it("sends Install Report submissions with the server's jobId field", async () => {
+  it("opens an Install Report form session for the selected item", async () => {
     const adapter = createAdapter({ ok: true });
-    await adapter.api.installReports("submit", {
-      jobId: "job-id",
-      computerType: "Desktop",
-      brand: "Example",
-      photos: [],
+    await adapter.api.installReports("open", {
+      itemId: "item-id",
+      formUrl: "https://forms.example.test/install",
     });
 
     expect(adapter.calls).toHaveLength(1);
     expect(adapter.calls[0].url).toBe("/api/reports/install");
     expect(adapter.calls[0].init?.method).toBe("POST");
     expect(JSON.parse(String(adapter.calls[0].init?.body))).toEqual({
-      jobId: "job-id",
-      computerType: "Desktop",
-      brand: "Example",
-      photos: [],
+      itemId: "item-id",
+      formUrl: "https://forms.example.test/install",
     });
   });
 
@@ -174,13 +170,23 @@ describe("legacy API compatibility adapter", () => {
       { ok: true },
       { user: { id: "user-1", email: "example@example.test", displayName: "Example User" } },
     ]);
-    const response = await adapter.api.users("updateProfile", { displayName: "Example User" });
+    const response = await adapter.api.users("updateProfile", {
+      displayName: "Example User",
+      email: "example@example.test",
+      phone: "0800000000",
+      currentPassword: "current-password",
+    });
 
     expect(adapter.calls).toHaveLength(2);
     expect(await response.json()).toMatchObject({ user: { displayName: "Example User" } });
     expect(adapter.calls[0].url).toBe("/api/profile");
     expect(adapter.calls[0].init?.method).toBe("PUT");
-    expect(JSON.parse(String(adapter.calls[0].init?.body))).toEqual({ displayName: "Example User" });
+    expect(JSON.parse(String(adapter.calls[0].init?.body))).toEqual({
+      displayName: "Example User",
+      email: "example@example.test",
+      phone: "0800000000",
+      currentPassword: "current-password",
+    });
     expect(adapter.calls[1].url).toBe("/api/auth/session");
   });
 
@@ -220,6 +226,63 @@ describe("legacy API compatibility adapter", () => {
     expect(adapter.calls).toHaveLength(1);
     expect(adapter.calls[0].url).toBe("/api/jobs/job-id/status");
     expect(adapter.calls[0].init?.method).toBe("GET");
+  });
+
+  it("creates an SO without sending an incomplete S/N item when the serial field is empty", async () => {
+    const adapter = createAdapter({ id: "job-id" });
+
+    const response = await adapter.api.tasks("create", {
+      taskId: "JOB-001",
+      detail: "Computer installation",
+      date: "2026-01-01",
+      dueAt: "2026-01-02",
+      assetIdentifiers: [],
+    });
+
+    expect(response.status).toBe(200);
+    expect(JSON.parse(String(adapter.calls[0].init?.body))).toMatchObject({ items: [] });
+  });
+
+  it("preserves both primary and assistant S/N assignments in the API payload", async () => {
+    const adapter = createAdapter({ id: "job-id" });
+
+    await adapter.api.tasks("create", {
+      taskId: "JOB-001",
+      detail: "Computer installation",
+      date: "2026-01-01",
+      dueAt: "2026-01-02",
+      assetIdentifiers: ["SN-001"],
+      items: [{
+        id: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+        serialNumber: "SN-001",
+        assignedUserId: "main-user",
+        assistantUserId: "assistant-user",
+      }],
+    });
+
+    const payload = JSON.parse(String(adapter.calls[0].init?.body));
+    expect(payload.items[0]).toMatchObject({
+      serialNumber: "SN-001",
+      assignedUserId: "main-user",
+      assistantUserId: "assistant-user",
+    });
+  });
+
+  it.each([
+    ["duplicate serials", ["SN-001", "sn-001"]],
+    ["serial numbers over 100 characters", ["S".repeat(101)]],
+  ])("rejects %s before making an API request", async (_case, assetIdentifiers) => {
+    const adapter = createAdapter();
+
+    const response = await adapter.api.tasks("create", {
+      taskId: "JOB-001",
+      date: "2026-01-01",
+      dueAt: "2026-01-02",
+      assetIdentifiers,
+    });
+
+    expect(response.status).toBe(400);
+    expect(adapter.originalFetch).not.toHaveBeenCalled();
   });
 
   it.each([5, 50])("loads all Trash items for a total of %i from one page", async (total) => {
@@ -303,12 +366,12 @@ describe("legacy API compatibility adapter", () => {
     ]);
   });
 
-  it("normalizes site-update bodies and safely defaults missing content", async () => {
+  it("normalizes site-update content and safely defaults missing content", async () => {
     const adapter = createAdapter({
       updates: [
-        { id: "body-update", body: "Announcement body" },
-        { id: "legacy-update", summary: "Legacy summary", body: "Ignored body" },
-        { id: "empty-update", body: "" },
+        { id: "content-update", content: "Announcement content" },
+        { id: "legacy-update", summary: "Legacy summary" },
+        { id: "empty-update", content: "" },
         { id: "missing-update" },
       ],
       unreadCount: 2,
@@ -321,7 +384,7 @@ describe("legacy API compatibility adapter", () => {
       summary: update.summary,
       changes: update.changes,
     }))).toEqual([
-      { summary: "Announcement body", changes: [] },
+      { summary: "Announcement content", changes: [] },
       { summary: "Legacy summary", changes: [] },
       { summary: "", changes: [] },
       { summary: "", changes: [] },

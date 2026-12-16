@@ -1269,6 +1269,10 @@ document.addEventListener('DOMContentLoaded', async function () {
 
     const dateInput = document.getElementById('date');
     const dueAtInput = document.getElementById('dueAt');
+    const assetIdentifiersField = document.getElementById('assetIdentifiers');
+    if (assetIdentifiersField) {
+      assetIdentifiersField.addEventListener('input', () => assetIdentifiersField.setCustomValidity(''));
+    }
     if (dateInput && !dateInput.value) {
       dateInput.value = new Date().toISOString().slice(0, 10);
     }
@@ -1342,6 +1346,23 @@ document.addEventListener('DOMContentLoaded', async function () {
         .split(/\r?\n/)
         .map(identifier => identifier.trim())
         .filter(Boolean);
+      const assetIdentifiersField = document.getElementById('assetIdentifiers');
+      const duplicateSerial = new Set(assetIdentifiers.map(identifier => identifier.toLowerCase())).size !== assetIdentifiers.length;
+      const invalidSerial = assetIdentifiers.some(identifier => identifier.length > 100);
+      if (assetIdentifiersField) {
+        assetIdentifiersField.setCustomValidity(
+          duplicateSerial
+            ? 'Serial Number ต้องไม่ซ้ำกัน'
+            : invalidSerial
+              ? 'Serial Number ต้องมีความยาวไม่เกิน 100 ตัวอักษร'
+              : ''
+        );
+        if (duplicateSerial || invalidSerial) {
+          assetIdentifiersField.reportValidity();
+          submitButton.disabled = false;
+          return;
+        }
+      }
       const task = {
         id: editId,
         taskId: formData.get('taskId'),

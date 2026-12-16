@@ -2,6 +2,12 @@
 import { NextResponse } from "next/server";
 import { getCurrentUser } from "@/lib/auth";
 import { getDatabase } from "@/lib/db";
+import {
+  isPermissionAllowedForRole,
+  isRolePermissionGrantedByDefault,
+  isSupportedRoleCode,
+  type PermissionCode,
+} from "@/lib/permissions";
 import { readJsonObject } from "@/lib/request";
 import { writeAuditLog } from "@/lib/audit";
 import { validateCsrfToken } from "@/lib/csrf";
@@ -18,7 +24,7 @@ export async function GET() {
     const auth = await requireAdmin();
     if (auth.response) return auth.response;
     const db = getDatabase();
-    const [[roles], [permissions], [rows]] = await Promise.all([
+    const [[roleRows], [permissions], [rows]] = await Promise.all([
       db.execute("SELECT code,name FROM roles WHERE is_active=1 ORDER BY name"),
       db.execute("SELECT code,name FROM permissions ORDER BY code"),
       db.execute(
@@ -29,7 +35,20 @@ export async function GET() {
          WHERE r.is_active=1`,
       ),
     ]);
-    return NextResponse.json({ roles, permissions, grants: rows });
+    const roles = (roleRows as { code: string; name: string }[]).filter((role) => isSupportedRoleCode(role.code));
+    const grants = (rows as {
+      roleCode: string;
+      permissionCode: PermissionCode;
+      allowed: boolean | number;
+    }[])
+      .filter((grant) => isSupportedRoleCode(grant.roleCode))
+      .map((grant) => ({
+        ...grant,
+        allowed: (grant.allowed === true || grant.allowed === 1 ||
+          isRolePermissionGrantedByDefault(grant.roleCode, grant.permissionCode)) &&
+          isPermissionAllowedForRole(grant.roleCode, grant.permissionCode),
+      }));
+    return NextResponse.json({ roles, permissions, grants });
   } catch {
     return NextResponse.json({ error: "โหลด Permission Matrix ไม่สำเร็จ" }, { status: 503 });
   }
@@ -43,18 +62,22 @@ export async function PATCH(request: Request) {
     if (!body || typeof body.roleCode !== "string" || !Array.isArray(body.permissions) || !body.permissions.every((item) => typeof item === "string")) {
       return NextResponse.json({ error: "ข้อมูล Permission ไม่ถูกต้อง" }, { status: 400 });
     }
+    const roleCode = body.roleCode;
 
     if (!(await validateCsrfToken(request))) {
       return NextResponse.json({ error: "CSRF token ไม่ถูกต้องหรือขาดหายไป" }, { status: 403 });
     }
 
-    if (body.roleCode === "admin") return NextResponse.json({ error: "ไม่อนุญาตให้แก้สิทธิ์ Admin เพื่อป้องกันการล็อกตัวเองออกจากระบบ" }, { status: 409 });
+    if (roleCode === "admin") return NextResponse.json({ error: "ไม่อนุญาตให้แก้สิทธิ์ Admin เพื่อป้องกันการล็อกตัวเองออกจากระบบ" }, { status: 409 });
+    if (!isSupportedRoleCode(roleCode)) {
+      return NextResponse.json({ error: "ไม่รองรับบทบาทนี้" }, { status: 409 });
+    }
 
     const db = getDatabase();
     const connection = await db.getConnection();
     try {
       await connection.beginTransaction();
-      const [roleRows] = await connection.execute("SELECT id FROM roles WHERE code=? AND is_active=1 FOR UPDATE", [body.roleCode]);
+      const [roleRows] = await connection.execute("SELECT id FROM roles WHERE code=? AND is_active=1 FOR UPDATE", [roleCode]);
       const role = (roleRows as { id: string }[])[0];
       if (!role) {
         await connection.rollback();
@@ -67,15 +90,20 @@ export async function PATCH(request: Request) {
         await connection.rollback();
         return NextResponse.json({ error: "พบ Permission ที่ไม่มีอยู่หรือมีข้อมูลซ้ำ" }, { status: 400 });
       }
-      if (body.roleCode !== "admin" && allowedCodes.has("users.manage")) {
+      if ([...allowedCodes].some((code) =>
+        !isPermissionAllowedForRole(roleCode, code as PermissionCode))) {
+        await connection.rollback();
+        return NextResponse.json({ error: "มี Permission ที่ไม่อนุญาตสำหรับบทบาทนี้" }, { status: 409 });
+      }
+      if (roleCode !== "admin" && allowedCodes.has("users.manage")) {
         await connection.rollback();
         return NextResponse.json({ error: "สิทธิ์จัดการบัญชีสงวนไว้สำหรับ Admin" }, { status: 409 });
       }
-      if (body.roleCode !== "head_technician" && allowedCodes.has("jobs.assign_supervisor")) {
+      if (roleCode !== "head_technician" && allowedCodes.has("jobs.assign_supervisor")) {
         await connection.rollback();
         return NextResponse.json({ error: "สิทธิ์มอบหมายหัวหน้าช่างสงวนไว้สำหรับ Head Technician" }, { status: 409 });
       }
-      if (body.roleCode === "head_technician" && (!allowedCodes.has("jobs.view") || !allowedCodes.has("jobs.assign_supervisor"))) {
+      if (roleCode === "head_technician" && (!allowedCodes.has("jobs.view") || !allowedCodes.has("jobs.assign_supervisor"))) {
         await connection.rollback();
         return NextResponse.json({ error: "หัวหน้าช่างต้องมีสิทธิ์ดูงานและมอบหมายผู้รับผิดชอบตาม workflow" }, { status: 409 });
       }
@@ -86,7 +114,7 @@ export async function PATCH(request: Request) {
           [role.id, permission.id, allowedCodes.has(permission.code)],
         );
       }
-      await writeAuditLog(connection, auth.user.id, "role.permissions_updated", "role", role.id, { roleCode: body.roleCode, grantedCount: allowedCodes.size });
+      await writeAuditLog(connection, auth.user.id, "role.permissions_updated", "role", role.id, { roleCode, grantedCount: allowedCodes.size });
       await connection.commit();
       return NextResponse.json({ ok: true });
     } catch (error) {

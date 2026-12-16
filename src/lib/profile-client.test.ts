@@ -47,9 +47,13 @@ const elementIds = [
   "staffManagementLink",
   "profileName",
   "profileEmail",
+  "profilePhone",
   "profileRole",
   "profileImage",
   "displayNameInput",
+  "emailInput",
+  "phoneInput",
+  "currentProfilePasswordInput",
   "cancelProfileButton",
   "saveProfileButton",
   "currentPasswordInput",
@@ -62,6 +66,7 @@ const makeUser = (displayName: string) => ({
   id: "user-1",
   username: "user1",
   email: "user@example.test",
+  phone: "0800000000",
   displayName,
   firstName: displayName,
   lastName: "",
@@ -168,7 +173,12 @@ describe("Profile client session and form behavior", () => {
     input.value = "New Name";
     await profile.elements.get("profileForm")?.trigger("submit", { preventDefault: vi.fn() });
 
-    expect(users).toHaveBeenCalledWith("updateProfile", { displayName: "New Name" });
+    expect(users).toHaveBeenCalledWith("updateProfile", {
+      displayName: "New Name",
+      email: "user@example.test",
+      phone: "0800000000",
+      currentPassword: "",
+    });
     expect(profile.elements.get("profileName")?.textContent).toBe("New Name");
   });
 

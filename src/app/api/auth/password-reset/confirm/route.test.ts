@@ -53,13 +53,30 @@ describe("POST /api/auth/password-reset/confirm", () => {
 
     expect(response.status).toBe(400);
     expect(mockExecute).toHaveBeenCalledWith(
-      expect.stringContaining("consumed_at IS NULL AND t.expires_at>UTC_TIMESTAMP(3)"),
+      expect.stringContaining("t.used_at IS NULL AND t.expires_at>UTC_TIMESTAMP(3)"),
       [tokenHash],
     );
     expect(mockExecute).not.toHaveBeenCalledWith(
       expect.stringContaining("UPDATE users SET password_hash=?"),
       expect.anything(),
     );
+  });
+
+  it("rejects an existing Intern token without revealing the role or changing the password", async () => {
+    const response = await postToken();
+
+    expect(response.status).toBe(400);
+    expect(await response.json()).toEqual({ error: "ลิงก์ตั้งรหัสผ่านไม่ถูกต้องหรือหมดอายุ" });
+    expect(mockExecute).toHaveBeenCalledWith(
+      expect.stringContaining("r.code<>'intern'"),
+      [tokenHash],
+    );
+    expect(mockExecute).not.toHaveBeenCalledWith(
+      expect.stringContaining("UPDATE users SET password_hash=?"),
+      expect.anything(),
+    );
+    expect(mockConnection.rollback).toHaveBeenCalledOnce();
+    expect(mockConnection.commit).not.toHaveBeenCalled();
   });
 
   it("accepts an older unexpired token and invalidates remaining tokens after success", async () => {
@@ -73,8 +90,9 @@ describe("POST /api/auth/password-reset/confirm", () => {
       expect.stringContaining("FOR UPDATE"),
       [tokenHash],
     );
+    expect(mockExecute.mock.calls[0][0]).toContain("r.code<>'intern'");
     expect(mockExecute).toHaveBeenCalledWith(
-      expect.stringContaining("DELETE FROM password_reset_tokens WHERE user_id=? AND token_hash<>?"),
+      expect.stringContaining("DELETE FROM user_tokens WHERE user_id=? AND purpose='password_reset' AND token_hash<>?"),
       ["user-1", tokenHash],
     );
     expect(mockConnection.commit).toHaveBeenCalledTimes(1);

@@ -18,60 +18,55 @@
     <div class="work-head">
       <a class="work-back" href="/install"><i class="bi bi-arrow-left"></i> กลับหน้ารายการงาน</a>
       <h1>Report Computer Install</h1>
-      <p>สำหรับช่างที่ติดตั้งคอมพิวเตอร์ กรุณาเข้าสู่ระบบด้วยบัญชีบริษัทและกรอกข้อมูลให้ครบ</p>
+      <p>เลือก S/N ที่ติดตั้งเสร็จเพื่อเปิด Microsoft Forms แล้วบันทึก Reference หลังตรวจสอบการส่งแล้ว</p>
     </div>
 
     <form id="installReportForm" class="work-form report-form" hidden>
       <div class="report-field">
-        <label for="reportTask">งานที่ติดตั้งเสร็จแล้ว</label>
+        <label for="reportTask">รายการ S/N ที่ติดตั้งเสร็จแล้ว</label>
         <select id="reportTask" name="taskId" required>
-          <option value="">กำลังโหลดรายการงาน...</option>
+          <option value="">กำลังโหลดรายการ S/N...</option>
         </select>
         <small id="reportTaskDetails" class="report-hint" aria-live="polite"></small>
       </div>
 
       <div class="report-field">
-        <label for="assignedTechnician">ช่างที่รับงาน / ผู้ตรวจ</label>
+        <label for="assignedTechnician">หัวหน้าช่าง</label>
         <input id="assignedTechnician" type="text" readonly required>
       </div>
 
-      <fieldset class="report-checklist">
-        <legend>รายการตรวจสอบ</legend>
-        <label><input id="specificationsChecked" type="checkbox" required> ตรวจสอบสเปคคอมพิวเตอร์แล้ว</label>
-        <label><input id="neatnessChecked" type="checkbox" required> ตรวจสอบความเรียบร้อยแล้ว</label>
-        <label><input id="warrantySealApplied" type="checkbox" required> ติดวอยเรียบร้อยแล้ว</label>
-      </fieldset>
-
-      <div class="report-row">
-        <div class="report-field">
-          <label for="computerType">รูปแบบคอมพิวเตอร์</label>
-          <input id="computerType" name="computerType" type="text" maxlength="120" placeholder="เช่น Desktop, All-in-One, Notebook" required>
-        </div>
-        <div class="report-field">
-          <label for="computerBrand">ยี่ห้อ</label>
-          <input id="computerBrand" name="brand" type="text" maxlength="120" placeholder="ระบุยี่ห้อคอมพิวเตอร์" required>
-        </div>
-      </div>
-
       <div class="report-field">
-        <label for="reportPhotos">ถ่ายและแนบรูปภาพทั้งหมด (1–5 รูป)</label>
-        <input id="reportPhotos" name="photos" type="file" accept="image/*" capture="environment" multiple required>
-        <small class="report-hint">แนบภาพเครื่องและจุดติดตั้งที่เกี่ยวข้อง ระบบจะปรับขนาดภาพก่อนส่ง</small>
-        <div id="reportPhotoPreview" class="report-photo-preview" aria-live="polite"></div>
+        <label for="formUrl">URL ของ Microsoft Forms</label>
+        <input id="formUrl" name="formUrl" type="url" maxlength="1000" inputmode="url" autocomplete="url" placeholder="https://forms.office.com/..." required>
+        <small class="report-hint">ระบบรับเฉพาะ HTTPS จาก forms.office.com หรือ forms.microsoft.com</small>
       </div>
 
       <p id="reportFormMessage" class="work-message" role="status" aria-live="polite"></p>
       <div class="work-actions">
         <a class="btn light-button" href="/install">ยกเลิก</a>
-        <button id="submitReport" class="btn btn-primary" type="submit" disabled>บันทึก Report</button>
+        <button id="submitReport" class="btn btn-primary" type="submit" disabled>บันทึกและเปิด Microsoft Forms</button>
       </div>
     </form>
 
+    <section id="reportConfirmSection" class="work-form report-success" hidden>
+      <h2>ยืนยันผลหลังตรวจสอบการส่ง</h2>
+      <p>การเปิดลิงก์หรือกรอกฟอร์มยังไม่ถือว่าส่งสำเร็จ ผู้ดูแลระบบต้องตรวจสอบคำตอบและกรอก Reference ก่อนยืนยัน</p>
+      <label class="report-field" for="responseReference">Microsoft Forms response reference</label>
+      <input id="responseReference" type="text" maxlength="255" autocomplete="off">
+      <p id="reportConfirmMessage" class="work-message" role="status" aria-live="polite"></p>
+      <button id="confirmReport" class="btn btn-primary" type="button" hidden>ยืนยัน Report ที่ตรวจสอบแล้ว</button>
+    </section>
+
     <section id="reportSuccess" class="work-form report-success" role="status" hidden>
       <i class="bi bi-check-circle-fill" aria-hidden="true"></i>
-      <h2>บันทึก Report เรียบร้อยแล้ว</h2>
+      <h2>บันทึกการเปิดลิงก์แล้ว</h2>
       <p id="reportSuccessMessage"></p>
       <a class="btn btn-primary" href="/install">กลับหน้ารายการงาน</a>
+    </section>
+
+    <section class="work-form" aria-labelledby="reportSessionsHeading">
+      <h2 id="reportSessionsHeading">สถานะ Report</h2>
+      <ul id="reportSessions" aria-live="polite"></ul>
     </section>
   </main>
 

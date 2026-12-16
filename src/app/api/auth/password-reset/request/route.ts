@@ -1,5 +1,5 @@
 // ไฟล์นี้ส่งลิงก์ตั้งรหัสผ่านใหม่ไปยังอีเมลของผู้ใช้
-import { createHash, randomBytes } from "node:crypto";
+import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { after, NextResponse } from "next/server";
 import { getDatabase } from "@/lib/db";
 import { sendPasswordResetEmail } from "@/lib/email";
@@ -15,11 +15,13 @@ async function processPasswordReset(email: string, baseUrl: URL): Promise<void> 
     const db = getDatabase();
     if (Math.random() < 0.01) {
       await db.execute(
-        "DELETE FROM password_reset_tokens WHERE expires_at < UTC_TIMESTAMP(3) OR consumed_at IS NOT NULL",
+        "DELETE FROM user_tokens WHERE purpose='password_reset' AND (expires_at<UTC_TIMESTAMP(3) OR used_at IS NOT NULL)",
       );
     }
     const [rows] = await db.execute(
-      "SELECT id,email,display_name AS displayName FROM users WHERE email=? AND is_active=1 LIMIT 1",
+      `SELECT u.id,u.email,u.display_name AS displayName FROM users u
+       JOIN roles r ON r.id=u.role_id AND r.code<>'intern'
+       WHERE u.email=? AND u.is_active=1 AND u.suspended_at IS NULL AND u.deleted_at IS NULL LIMIT 1`,
       [email],
     );
     const account = (rows as { id: string; email: string; displayName: string }[])[0];
@@ -32,7 +34,9 @@ async function processPasswordReset(email: string, baseUrl: URL): Promise<void> 
     try {
       await connection.beginTransaction();
       const [activeRows] = await connection.execute(
-        "SELECT id FROM users WHERE id=? AND is_active=1 FOR UPDATE",
+        `SELECT u.id FROM users u
+         JOIN roles r ON r.id=u.role_id AND r.code<>'intern'
+         WHERE u.id=? AND u.is_active=1 AND u.suspended_at IS NULL AND u.deleted_at IS NULL FOR UPDATE`,
         [account.id],
       );
       if (!(activeRows as { id: string }[]).length) {
@@ -41,8 +45,9 @@ async function processPasswordReset(email: string, baseUrl: URL): Promise<void> 
       }
       // Keep earlier unexpired links valid so a later request cannot invalidate an email already sent.
       await connection.execute(
-        "INSERT INTO password_reset_tokens (token_hash,user_id,expires_at) VALUES (?,?,DATE_ADD(UTC_TIMESTAMP(3),INTERVAL 30 MINUTE))",
-        [tokenHash, account.id],
+        `INSERT INTO user_tokens (id,token_hash,user_id,purpose,expires_at)
+         VALUES (?,?,?,'password_reset',DATE_ADD(UTC_TIMESTAMP(3),INTERVAL 30 MINUTE))`,
+        [randomUUID(), tokenHash, account.id],
       );
       await connection.commit();
     } catch (error) {
@@ -58,7 +63,7 @@ async function processPasswordReset(email: string, baseUrl: URL): Promise<void> 
     try {
       await sendPasswordResetEmail(account.email, account.displayName, resetUrl.toString());
     } catch (error) {
-      await db.execute("DELETE FROM password_reset_tokens WHERE token_hash=?", [tokenHash]);
+      await db.execute("DELETE FROM user_tokens WHERE token_hash=? AND purpose='password_reset'", [tokenHash]);
       throw error;
     }
   } catch (error) {

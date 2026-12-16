@@ -1,5 +1,5 @@
 // ไฟล์นี้ส่งอีเมลตั้งรหัสผ่านใหม่ให้พนักงานรายคน (ผู้ดูแลกดส่งให้ได้)
-import { createHash, randomBytes } from "node:crypto";
+import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { NextResponse } from "next/server";
 import { getCurrentUser } from "@/lib/auth";
 import { getDatabase } from "@/lib/db";
@@ -34,7 +34,11 @@ export async function POST(request: Request, context: Context) {
       return NextResponse.json({ error: "ส่งคำขอถี่เกินไป กรุณารอสักครู่" }, { status: 429, headers: { "Retry-After": "900" } });
     }
 
-    const [rows] = await getDatabase().execute("SELECT email,display_name AS displayName FROM users WHERE id=? AND is_active=1", [userId]);
+    const [rows] = await getDatabase().execute(
+      `SELECT email,display_name AS displayName FROM users
+       WHERE id=? AND is_active=1 AND suspended_at IS NULL AND deleted_at IS NULL`,
+      [userId],
+    );
     const target = (rows as { email: string; displayName: string }[])[0];
     if (!target) return NextResponse.json({ error: "ไม่พบบัญชีที่ใช้งาน" }, { status: 404 });
     const token = randomBytes(32).toString("base64url");
@@ -42,8 +46,15 @@ export async function POST(request: Request, context: Context) {
     connection = await getDatabase().getConnection();
     try {
       await connection.beginTransaction();
-      await connection.execute("DELETE FROM password_reset_tokens WHERE user_id=?", [userId]);
-      await connection.execute("INSERT INTO password_reset_tokens (token_hash,user_id,expires_at) VALUES (?,?,DATE_ADD(UTC_TIMESTAMP(3),INTERVAL 30 MINUTE))", [tokenHash, userId]);
+      await connection.execute(
+        "DELETE FROM user_tokens WHERE user_id=? AND purpose='password_reset' AND used_at IS NULL",
+        [userId],
+      );
+      await connection.execute(
+        `INSERT INTO user_tokens (id,token_hash,user_id,purpose,expires_at)
+         VALUES (?,?,?,'password_reset',DATE_ADD(UTC_TIMESTAMP(3),INTERVAL 30 MINUTE))`,
+        [randomUUID(), tokenHash, userId],
+      );
       await writeAuditLog(connection, actor.id, "user.password_reset_requested", "user", userId);
       await connection.commit();
     } catch (error) {
@@ -59,7 +70,7 @@ export async function POST(request: Request, context: Context) {
     try {
       await sendPasswordResetEmail(target.email, target.displayName, resetUrl.toString());
     } catch {
-      await getDatabase().execute("DELETE FROM password_reset_tokens WHERE token_hash=?", [tokenHash]);
+      await getDatabase().execute("DELETE FROM user_tokens WHERE token_hash=? AND purpose='password_reset'", [tokenHash]);
       return NextResponse.json({ error: "ส่งอีเมลตั้งรหัสผ่านไม่สำเร็จ" }, { status: 503 });
     }
     return NextResponse.json({ ok: true });

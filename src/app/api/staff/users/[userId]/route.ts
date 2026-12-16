@@ -20,7 +20,12 @@ export async function PATCH(request: Request, context: RouteContext) {
       return NextResponse.json({ error: "รหัสบัญชีไม่ถูกต้อง" }, { status: 400 });
     }
     const body = await readJsonObject(request);
-    if (!body || (body.active !== undefined && typeof body.active !== "boolean") || (body.role !== undefined && typeof body.role !== "string") || (body.displayName !== undefined && typeof body.displayName !== "string") || (body.email !== undefined && typeof body.email !== "string")) {
+    if (!body || (body.active !== undefined && typeof body.active !== "boolean") ||
+        (body.role !== undefined && typeof body.role !== "string") ||
+        (body.displayName !== undefined && typeof body.displayName !== "string") ||
+        (body.email !== undefined && typeof body.email !== "string") ||
+        (body.phone !== undefined && typeof body.phone !== "string") ||
+        (body.suspensionReason !== undefined && typeof body.suspensionReason !== "string")) {
       return NextResponse.json({ error: "ข้อมูลไม่ถูกต้อง" }, { status: 400 });
     }
 
@@ -32,9 +37,13 @@ export async function PATCH(request: Request, context: RouteContext) {
     const roleCode = body.role as string | undefined;
     const displayName = body.displayName === undefined ? undefined : (body.displayName as string).trim();
     const email = body.email === undefined ? undefined : (body.email as string).trim().toLowerCase();
+    const phone = body.phone === undefined ? undefined : (body.phone as string).trim();
+    const suspensionReason = body.suspensionReason === undefined ? null : (body.suspensionReason as string).trim();
     if (displayName !== undefined && (!displayName || displayName.length > 160)) return NextResponse.json({ error: "ชื่อที่แสดงไม่ถูกต้อง" }, { status: 400 });
     if (email !== undefined && (email.length > 254 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email))) return NextResponse.json({ error: "อีเมลไม่ถูกต้อง" }, { status: 400 });
-    if (active === undefined && roleCode === undefined && displayName === undefined && email === undefined) {
+    if (phone !== undefined && (phone.length > 30 || !/^[0-9+(). -]*$/.test(phone))) return NextResponse.json({ error: "เบอร์โทรศัพท์ไม่ถูกต้อง" }, { status: 400 });
+    if (suspensionReason && suspensionReason.length > 500) return NextResponse.json({ error: "เหตุผลการระงับยาวเกินไป" }, { status: 400 });
+    if (active === undefined && roleCode === undefined && displayName === undefined && email === undefined && phone === undefined) {
       return NextResponse.json({ error: "ไม่มีข้อมูลที่ต้องการเปลี่ยน" }, { status: 400 });
     }
     if (userId === actor.id && (active === false || roleCode !== undefined)) {
@@ -46,12 +55,20 @@ export async function PATCH(request: Request, context: RouteContext) {
     try {
       await connection.beginTransaction();
       const [accountRows] = await connection.execute(
-        `SELECT u.role_id AS roleId,u.is_active AS active,r.code AS role
+        `SELECT u.role_id AS roleId,u.email,u.is_active AS active,u.suspended_at AS suspendedAt,
+          u.deleted_at AS deletedAt,r.code AS role
          FROM users u JOIN roles r ON r.id=u.role_id WHERE u.id=? FOR UPDATE`,
         [userId],
       );
-      const account = (accountRows as { roleId: string; active: number; role: string }[])[0];
-      if (!account) {
+      const account = (accountRows as {
+        roleId: string;
+        email: string;
+        active: number;
+        suspendedAt: string | null;
+        deletedAt: string | null;
+        role: string;
+      }[])[0];
+      if (!account || account.deletedAt) {
         await connection.rollback();
         return NextResponse.json({ error: "ไม่พบบัญชีผู้ใช้" }, { status: 404 });
       }
@@ -67,21 +84,24 @@ export async function PATCH(request: Request, context: RouteContext) {
         nextRoleId = role.id;
       }
 
-      const demotingAdmin = account.role === "admin" && account.active === 1 &&
+      const currentlyActiveAdmin = account.active === 1 && !account.suspendedAt && !account.deletedAt;
+      const demotingAdmin = account.role === "admin" && currentlyActiveAdmin &&
         (active === false || nextRoleId !== account.roleId);
       if (demotingAdmin) {
         await connection.execute("SELECT id FROM roles WHERE code='admin' FOR UPDATE");
         const [adminRows] = await connection.execute(
-          "SELECT COUNT(*) AS total FROM users u JOIN roles r ON r.id=u.role_id WHERE u.is_active=1 AND r.is_active=1 AND r.code='admin'",
+          `SELECT u.id FROM users u JOIN roles r ON r.id=u.role_id
+           WHERE u.is_active=1 AND u.suspended_at IS NULL AND u.deleted_at IS NULL
+             AND r.is_active=1 AND r.code='admin' FOR UPDATE`,
         );
-        if (Number((adminRows as { total: number }[])[0]?.total ?? 0) <= 1) {
+        if ((adminRows as { id: string }[]).length <= 1) {
           await connection.rollback();
           return NextResponse.json({ error: "ต้องมีผู้ดูแลระบบที่ใช้งานได้อย่างน้อยหนึ่งบัญชี" }, { status: 409 });
         }
       }
 
       const assignments: string[] = [];
-      const values: (string | number | boolean)[] = [];
+      const values: (string | number | boolean | null)[] = [];
       if (roleCode !== undefined) {
         assignments.push("role_id=?");
         values.push(nextRoleId);
@@ -89,6 +109,12 @@ export async function PATCH(request: Request, context: RouteContext) {
       if (active !== undefined) {
         assignments.push("is_active=?");
         values.push(active);
+        if (active) {
+          assignments.push("suspended_at=NULL", "suspended_by=NULL", "suspension_reason=NULL");
+        } else {
+          assignments.push("suspended_at=UTC_TIMESTAMP(3)", "suspended_by=?", "suspension_reason=?");
+          values.push(actor.id, suspensionReason || null);
+        }
       }
       if (displayName !== undefined) {
         assignments.push("display_name=?");
@@ -97,6 +123,11 @@ export async function PATCH(request: Request, context: RouteContext) {
       if (email !== undefined) {
         assignments.push("email=?");
         values.push(email);
+        if (email !== account.email) assignments.push("email_verified_at=NULL");
+      }
+      if (phone !== undefined) {
+        assignments.push("phone=?");
+        values.push(phone || null);
       }
       values.push(userId);
       await connection.execute(`UPDATE users SET ${assignments.join(",")} WHERE id=?`, values);

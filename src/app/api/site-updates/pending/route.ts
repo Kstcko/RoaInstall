@@ -13,9 +13,9 @@ export async function GET() {
 
     const db = getDatabase();
     const [rows] = await db.execute(
-      `SELECT id, title, body, category, created_at AS createdAt
+      `SELECT id,title,content,update_type AS updateType,created_at AS createdAt
        FROM site_updates
-       WHERE is_published = 0
+       WHERE is_published=0 AND deleted_at IS NULL
        ORDER BY created_at DESC`,
     );
 

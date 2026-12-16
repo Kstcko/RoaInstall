@@ -10,14 +10,15 @@ export async function GET() {
     const user = await getCurrentUser();
     if (!user) return NextResponse.json({ error: "กรุณาเข้าสู่ระบบ" }, { status: 401 });
     const [rows] = await getDatabase().execute(
-      `SELECT id,title,body,href,created_at AS createdAt,read_at AS readAt
+      `SELECT id,title,message,reference_type AS referenceType,reference_id AS referenceId,
+        is_read AS isRead,created_at AS createdAt,read_at AS readAt
        FROM user_notifications
-       WHERE user_id=? AND title<>'ประกาศใหม่จากผู้ดูแลระบบ'
+       WHERE user_id=?
        ORDER BY created_at DESC LIMIT 50`,
       [user.id],
     );
     const [counts] = await getDatabase().execute(
-      "SELECT COUNT(*) AS unread FROM user_notifications WHERE user_id=? AND read_at IS NULL AND title<>'ประกาศใหม่จากผู้ดูแลระบบ'",
+      "SELECT COUNT(*) AS unread FROM user_notifications WHERE user_id=? AND is_read=0",
       [user.id],
     );
     return NextResponse.json({ notifications: rows, unread: Number((counts as { unread: number }[])[0]?.unread || 0) });
@@ -30,6 +31,9 @@ export async function PATCH(request: Request) {
   try {
     const user = await getCurrentUser();
     if (!user) return NextResponse.json({ error: "กรุณาเข้าสู่ระบบ" }, { status: 401 });
+    if (user.role === "intern") {
+      return NextResponse.json({ error: "Intern ไม่สามารถแก้ไขข้อมูลได้" }, { status: 403 });
+    }
     const body = await readJsonObject(request);
     const id = typeof body?.id === "string" ? body.id : "";
     if (!body || (body.all !== true && !/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(id))) {
@@ -41,9 +45,15 @@ export async function PATCH(request: Request) {
     }
 
     if (body.all === true) {
-      await getDatabase().execute("UPDATE user_notifications SET read_at=UTC_TIMESTAMP(3) WHERE user_id=? AND read_at IS NULL", [user.id]);
+      await getDatabase().execute(
+        "UPDATE user_notifications SET is_read=1,read_at=UTC_TIMESTAMP(3) WHERE user_id=? AND is_read=0",
+        [user.id],
+      );
     } else {
-      await getDatabase().execute("UPDATE user_notifications SET read_at=UTC_TIMESTAMP(3) WHERE id=? AND user_id=? AND read_at IS NULL", [id, user.id]);
+      await getDatabase().execute(
+        "UPDATE user_notifications SET is_read=1,read_at=UTC_TIMESTAMP(3) WHERE id=? AND user_id=? AND is_read=0",
+        [id, user.id],
+      );
     }
     return NextResponse.json({ ok: true });
   } catch {

@@ -3,6 +3,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 const mocks = vi.hoisted(() => ({
   getCurrentUser: vi.fn(),
   getDatabase: vi.fn(),
+  execute: vi.fn(),
   getConnection: vi.fn(),
   connection: {
     beginTransaction: vi.fn(),
@@ -14,11 +15,17 @@ const mocks = vi.hoisted(() => ({
   requirePermission: vi.fn(),
   writeAuditLog: vi.fn(),
   validateCsrfToken: vi.fn(),
+  verifyPassword: vi.fn(),
 }));
 
-vi.mock("@/lib/auth", () => ({ getCurrentUser: mocks.getCurrentUser }));
+vi.mock("@/lib/auth", () => ({
+  getCurrentUser: mocks.getCurrentUser,
+  verifyPassword: mocks.verifyPassword,
+}));
 vi.mock("@/lib/db", () => ({ getDatabase: mocks.getDatabase }));
-vi.mock("@/lib/permissions", () => ({ requirePermission: mocks.requirePermission }));
+vi.mock("@/lib/permissions", () => ({
+  requirePermission: mocks.requirePermission,
+}));
 vi.mock("@/lib/audit", () => ({ writeAuditLog: mocks.writeAuditLog }));
 vi.mock("@/lib/csrf", () => ({ validateCsrfToken: mocks.validateCsrfToken }));
 
@@ -26,49 +33,78 @@ const actorId = "22222222-2222-4222-8222-222222222222";
 const otherUserId = "33333333-3333-4333-8333-333333333333";
 const jobId = "11111111-1111-4111-8111-111111111111";
 
-function createRequest() {
+function createRequest(status = "progress") {
   return new Request(`http://localhost/api/jobs/${jobId}/status`, {
     method: "PATCH",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ status: "progress" }),
+    body: JSON.stringify(status === "done"
+      ? { status, username: "tech", password: "valid-password" }
+      : { status }),
   });
-}
-
-function makeJob(supervisorId: string | null, assistantId: string | null = null) {
-  return {
-    status: "waiting",
-    createdBy: otherUserId,
-    supervisorId,
-    assistantId,
-    jobNumber: "JOB-001",
-  };
 }
 
 describe("PATCH /api/jobs/[jobId]/status assignment authorization", () => {
   beforeEach(() => {
     vi.clearAllMocks();
     mocks.getCurrentUser.mockResolvedValue({ id: actorId, role: "user" });
-    mocks.getDatabase.mockReturnValue({ getConnection: mocks.getConnection });
+    mocks.getDatabase.mockReturnValue({ execute: mocks.execute, getConnection: mocks.getConnection });
     mocks.getConnection.mockResolvedValue(mocks.connection);
     mocks.requirePermission.mockResolvedValue(undefined);
     mocks.writeAuditLog.mockResolvedValue(undefined);
     mocks.validateCsrfToken.mockResolvedValue(true);
+    mocks.verifyPassword.mockResolvedValue(true);
+    mocks.execute.mockResolvedValue([[{ username: "tech", password_hash: "hash" }], []]);
     mocks.connection.execute.mockImplementation(async (query: string) => {
-      if (query.includes("FROM install_jobs WHERE id=? AND deleted_at IS NULL FOR UPDATE")) {
-        return [[makeJob(otherUserId)], []];
+      if (query.includes("FROM install_jobs j WHERE j.id=? AND j.deleted_at IS NULL FOR UPDATE")) {
+        return [[{
+          status: "waiting",
+          createdBy: otherUserId,
+          supervisorId: otherUserId,
+          jobNumber: "JOB-001",
+        }], []];
+      }
+      if (query.includes("FROM install_job_items i LEFT JOIN item_assignments")) {
+        return [[{
+          id: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+          status: "progress",
+          mainAssigneeId: otherUserId,
+          assistantAssigneeId: null,
+        }], []];
       }
       return [{ affectedRows: 1 }, []];
     });
   });
 
-  it("denies a user with the status permission when not assigned to the job", async () => {
+  it("allows a technician to read status history for any visible job", async () => {
+    mocks.getCurrentUser.mockResolvedValue({ id: actorId, role: "technician" });
+    mocks.execute.mockImplementation(async (query: string) => {
+      if (query.includes("SELECT j.id FROM install_jobs j")) return [[{ id: jobId }], []];
+      if (query.includes("SELECT l.id,l.old_status")) return [[], []];
+      return [[], []];
+    });
+    const { GET } = await import("@/app/api/jobs/[jobId]/status/route");
+
+    const response = await GET(new Request(`http://localhost/api/jobs/${jobId}/status`), {
+      params: Promise.resolve({ jobId }),
+    });
+
+    expect(response.status).toBe(200);
+    expect(mocks.execute).toHaveBeenCalledWith(
+      expect.stringContaining("WHERE j.id=? AND j.deleted_at IS NULL LIMIT 1"),
+      [jobId],
+    );
+    expect(mocks.execute.mock.calls[0][0]).not.toContain("scoped_assignment");
+  });
+
+  it("denies Technician from changing the whole job status", async () => {
+    mocks.getCurrentUser.mockResolvedValue({ id: actorId, role: "technician" });
     const { PATCH } = await import("@/app/api/jobs/[jobId]/status/route");
 
     const response = await PATCH(createRequest(), { params: Promise.resolve({ jobId }) });
 
     expect(response.status).toBe(403);
-    expect(mocks.requirePermission).toHaveBeenCalledWith(actorId, "jobs.change_status");
-    expect(mocks.connection.rollback).toHaveBeenCalledTimes(1);
+    expect(mocks.requirePermission).not.toHaveBeenCalled();
+    expect(mocks.connection.rollback).not.toHaveBeenCalled();
     expect(mocks.connection.commit).not.toHaveBeenCalled();
     expect(mocks.connection.execute).not.toHaveBeenCalledWith(
       expect.stringContaining("UPDATE install_jobs SET status"),
@@ -76,13 +112,8 @@ describe("PATCH /api/jobs/[jobId]/status assignment authorization", () => {
     );
   });
 
-  it("allows an assigned assistant to change the job status", async () => {
-    mocks.connection.execute.mockImplementation(async (query: string) => {
-      if (query.includes("FROM install_jobs WHERE id=? AND deleted_at IS NULL FOR UPDATE")) {
-        return [[makeJob(otherUserId, actorId)], []];
-      }
-      return [{ affectedRows: 1 }, []];
-    });
+  it("allows a head technician with permission to change an unassigned job status", async () => {
+    mocks.getCurrentUser.mockResolvedValue({ id: actorId, role: "head_technician" });
     const { PATCH } = await import("@/app/api/jobs/[jobId]/status/route");
 
     const response = await PATCH(createRequest(), { params: Promise.resolve({ jobId }) });
@@ -90,9 +121,172 @@ describe("PATCH /api/jobs/[jobId]/status assignment authorization", () => {
     expect(response.status).toBe(200);
     expect(mocks.connection.commit).toHaveBeenCalledTimes(1);
     expect(mocks.connection.execute).toHaveBeenCalledWith(
-      "UPDATE install_jobs SET status=?,updated_by_user_id=? WHERE id=?",
+      "UPDATE install_jobs SET status=?,updated_by=? WHERE id=?",
       ["progress", actorId, jobId],
     );
+  });
+
+  it("denies Technician SO status changes even when assigned", async () => {
+    mocks.getCurrentUser.mockResolvedValue({ id: actorId, role: "technician" });
+    mocks.connection.execute.mockImplementation(async (query: string) => {
+      if (query.includes("FROM install_jobs j WHERE j.id=? AND j.deleted_at IS NULL FOR UPDATE")) {
+        return [[{
+          status: "waiting",
+          createdBy: otherUserId,
+          supervisorId: otherUserId,
+          jobNumber: "JOB-001",
+        }], []];
+      }
+      if (query.includes("FROM install_job_items i LEFT JOIN item_assignments")) {
+        return [[{
+          id: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+          status: "waiting",
+          mainAssigneeId: actorId,
+          assistantAssigneeId: null,
+        }], []];
+      }
+      return [{ affectedRows: 1 }, []];
+    });
+    const { PATCH } = await import("@/app/api/jobs/[jobId]/status/route");
+
+    const response = await PATCH(createRequest(), { params: Promise.resolve({ jobId }) });
+
+    expect(response.status).toBe(403);
+    expect(mocks.connection.execute).not.toHaveBeenCalled();
+    expect(mocks.connection.commit).not.toHaveBeenCalled();
+  });
+
+  it("blocks closing an SO with no active S/N items", async () => {
+    mocks.getCurrentUser.mockResolvedValue({ id: actorId, role: "head_technician" });
+    mocks.execute.mockResolvedValueOnce([[{ username: "tech", password_hash: "hash" }], []]);
+    mocks.connection.execute.mockImplementation(async (query: string) => {
+      if (query.includes("FROM install_jobs j WHERE j.id=? AND j.deleted_at IS NULL FOR UPDATE")) {
+        return [[{
+          status: "progress",
+          createdBy: otherUserId,
+          supervisorId: otherUserId,
+          jobNumber: "JOB-001",
+        }], []];
+      }
+      if (query.includes("FROM install_job_items i LEFT JOIN item_assignments")) return [[], []];
+      return [{ affectedRows: 1 }, []];
+    });
+    const { PATCH } = await import("@/app/api/jobs/[jobId]/status/route");
+
+    const response = await PATCH(createRequest("done"), { params: Promise.resolve({ jobId }) });
+
+    expect(response.status).toBe(409);
+    expect(mocks.connection.rollback).toHaveBeenCalledOnce();
+    expect(mocks.connection.commit).not.toHaveBeenCalled();
+  });
+
+  it("blocks closing an SO while any active S/N is unfinished", async () => {
+    mocks.getCurrentUser.mockResolvedValue({ id: actorId, role: "head_technician" });
+    mocks.connection.execute.mockImplementation(async (query: string) => {
+      if (query.includes("FROM install_jobs j WHERE j.id=? AND j.deleted_at IS NULL FOR UPDATE")) {
+        return [[{
+          status: "progress",
+          createdBy: otherUserId,
+          supervisorId: otherUserId,
+          jobNumber: "JOB-001",
+        }], []];
+      }
+      if (query.includes("FROM install_job_items i LEFT JOIN item_assignments")) {
+        return [[
+          { id: "item-done", status: "done", mainAssigneeId: actorId, assistantAssigneeId: null },
+          { id: "item-progress", status: "progress", mainAssigneeId: otherUserId, assistantAssigneeId: null },
+        ], []];
+      }
+      return [{ affectedRows: 1 }, []];
+    });
+    const { PATCH } = await import("@/app/api/jobs/[jobId]/status/route");
+
+    const response = await PATCH(createRequest("done"), { params: Promise.resolve({ jobId }) });
+
+    expect(response.status).toBe(409);
+    expect(mocks.connection.rollback).toHaveBeenCalledOnce();
+    expect(mocks.connection.commit).not.toHaveBeenCalled();
+  });
+
+  it("allows closing an SO only when every active S/N is done", async () => {
+    mocks.getCurrentUser.mockResolvedValue({ id: actorId, role: "head_technician" });
+    mocks.connection.execute.mockImplementation(async (query: string) => {
+      if (query.includes("FROM install_jobs j WHERE j.id=? AND j.deleted_at IS NULL FOR UPDATE")) {
+        return [[{
+          status: "progress",
+          createdBy: otherUserId,
+          supervisorId: otherUserId,
+          jobNumber: "JOB-001",
+        }], []];
+      }
+      if (query.includes("FROM install_job_items i LEFT JOIN item_assignments")) {
+        return [[
+          { id: "item-done-a", status: "done", mainAssigneeId: actorId, assistantAssigneeId: null },
+          { id: "item-done-b", status: "done", mainAssigneeId: otherUserId, assistantAssigneeId: null },
+        ], []];
+      }
+      return [{ affectedRows: 1 }, []];
+    });
+    const { PATCH } = await import("@/app/api/jobs/[jobId]/status/route");
+
+    const response = await PATCH(createRequest("done"), { params: Promise.resolve({ jobId }) });
+
+    expect(response.status).toBe(200);
+    expect(mocks.connection.commit).toHaveBeenCalledOnce();
+    expect(mocks.connection.execute).toHaveBeenCalledWith(
+      "UPDATE install_jobs SET status=?,updated_by=? WHERE id=?",
+      ["done", actorId, jobId],
+    );
+  });
+
+  it("rejects an already-Done SO with no active S/N", async () => {
+    mocks.getCurrentUser.mockResolvedValue({ id: actorId, role: "head_technician" });
+    mocks.connection.execute.mockImplementation(async (query: string) => {
+      if (query.includes("FROM install_jobs j WHERE j.id=? AND j.deleted_at IS NULL FOR UPDATE")) {
+        return [[{
+          status: "done",
+          createdBy: otherUserId,
+          supervisorId: actorId,
+          jobNumber: "JOB-001",
+        }], []];
+      }
+      if (query.includes("FROM install_job_items i LEFT JOIN item_assignments")) return [[], []];
+      return [{ affectedRows: 1 }, []];
+    });
+    const { PATCH } = await import("@/app/api/jobs/[jobId]/status/route");
+
+    const response = await PATCH(createRequest("done"), { params: Promise.resolve({ jobId }) });
+
+    expect(response.status).toBe(409);
+    expect(mocks.connection.rollback).toHaveBeenCalledOnce();
+    expect(mocks.connection.commit).not.toHaveBeenCalled();
+    expect(mocks.connection.execute).not.toHaveBeenCalledWith(
+      expect.stringContaining("UPDATE install_jobs SET status"),
+      expect.anything(),
+    );
+  });
+
+  it("rejects a backwards status transition and rolls back", async () => {
+    mocks.getCurrentUser.mockResolvedValue({ id: actorId, role: "head_technician" });
+    mocks.connection.execute.mockImplementation(async (query: string) => {
+      if (query.includes("FROM install_jobs j WHERE j.id=? AND j.deleted_at IS NULL FOR UPDATE")) {
+        return [[{
+          status: "done",
+          createdBy: otherUserId,
+          supervisorId: otherUserId,
+          jobNumber: "JOB-001",
+        }], []];
+      }
+      if (query.includes("FROM install_job_items i LEFT JOIN item_assignments")) return [[], []];
+      return [{ affectedRows: 1 }, []];
+    });
+    const { PATCH } = await import("@/app/api/jobs/[jobId]/status/route");
+
+    const response = await PATCH(createRequest(), { params: Promise.resolve({ jobId }) });
+
+    expect(response.status).toBe(409);
+    expect(mocks.connection.rollback).toHaveBeenCalledOnce();
+    expect(mocks.connection.commit).not.toHaveBeenCalled();
   });
 
   it("preserves the administrator override for unassigned jobs", async () => {

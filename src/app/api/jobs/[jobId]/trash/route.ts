@@ -34,7 +34,7 @@ export async function POST(request: Request, context: RouteContext) {
     try {
       await connection.beginTransaction();
       const [result] = await connection.execute(
-        "UPDATE install_jobs SET deleted_at=UTC_TIMESTAMP(3),deleted_by_user_id=?,updated_by_user_id=? WHERE id=? AND deleted_at IS NULL",
+        "UPDATE install_jobs SET deleted_at=UTC_TIMESTAMP(3),deleted_by=?,updated_by=? WHERE id=? AND deleted_at IS NULL",
         [auth.user.id, auth.user.id, jobId],
       );
       if ((result as { affectedRows: number }).affectedRows !== 1) {
@@ -67,7 +67,7 @@ export async function PATCH(request: Request, context: RouteContext) {
     try {
       await connection.beginTransaction();
       const [result] = await connection.execute(
-        "UPDATE install_jobs SET deleted_at=NULL,deleted_by_user_id=NULL,updated_by_user_id=? WHERE id=? AND deleted_at IS NOT NULL",
+        "UPDATE install_jobs SET deleted_at=NULL,deleted_by=NULL,updated_by=? WHERE id=? AND deleted_at IS NOT NULL",
         [auth.user.id, jobId],
       );
       if ((result as { affectedRows: number }).affectedRows !== 1) {

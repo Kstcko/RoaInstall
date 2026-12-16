@@ -27,6 +27,7 @@ export type AuthUser = {
   id: string;
   username: string;
   email: string;
+  phone: string | null;
   displayName: string;
   firstName: string;
   lastName: string;
@@ -78,8 +79,8 @@ export async function getCurrentUser(): Promise<AuthUser | null> {
   // ดึงข้อมูลผู้ใช้พร้อมชื่อ-นามสกุล รูปโปรไฟล์ และอีเมล
   // เพื่อให้หน้าเว็บฝั่ง client ได้ข้อมูลครบถ้วนในครั้งเดียว
   const [rows] = await getDatabase().execute(
-    `SELECT u.id, u.username, u.email, u.display_name AS displayName,
-      u.avatar, u.avatar_style AS avatarStyle, r.code AS role
+    `SELECT u.id,u.username,u.email,u.phone,u.display_name AS displayName,
+      u.avatar,NULL AS avatarStyle,r.code AS role
      FROM auth_sessions s
      JOIN users u ON u.id=s.user_id
      JOIN roles r ON r.id=u.role_id
@@ -87,6 +88,8 @@ export async function getCurrentUser(): Promise<AuthUser | null> {
        AND s.revoked_at IS NULL
        AND s.expires_at>UTC_TIMESTAMP(3)
        AND u.is_active=1
+       AND u.suspended_at IS NULL
+       AND u.deleted_at IS NULL
        AND r.is_active=1
      LIMIT 1`,
     [hash],
@@ -104,6 +107,7 @@ export async function getCurrentUser(): Promise<AuthUser | null> {
     id: String(row.id),
     username: String(row.username),
     email: String(row.email || ""),
+    phone: (row.phone as string | null) ?? null,
     displayName,
     firstName: displayName,
     lastName: "",

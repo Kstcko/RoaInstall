@@ -84,9 +84,18 @@
       case 'currentUser':
         return { url: '/api/auth/session', method: 'GET', body: null };
       case 'updateProfile':
-        return { url: '/api/profile', method: 'PUT', body: { displayName: data.displayName } };
+        return {
+          url: '/api/profile',
+          method: 'PUT',
+          body: {
+            displayName: data.displayName,
+            email: data.email,
+            phone: data.phone,
+            currentPassword: data.currentPassword
+          }
+        };
       case 'updateAvatar':
-        return { url: '/api/profile', method: 'PUT', body: { avatar: data.avatar, avatarStyle: data.avatarStyle } };
+        return { url: '/api/profile', method: 'PUT', body: { avatar: data.avatar } };
       case 'changePassword':
         return { url: '/api/profile', method: 'PUT', body: { currentPassword: data.currentPassword, newPassword: data.newPassword } };
       case 'resetPassword':
@@ -127,8 +136,13 @@
     switch (action) {
       case 'tasks':
         return { url: '/api/reports/jobs', method: 'GET', body: null };
+      case 'eligible':
+        return { url: '/api/reports/install', method: 'GET', body: null };
+      case 'open':
       case 'submit':
-        return { url: '/api/reports/install', method: 'POST', body: data };
+        return { url: '/api/reports/install', method: 'POST', body: { itemId: data.itemId, formUrl: data.formUrl } };
+      case 'confirm':
+        return { url: `/api/reports/install/${data.itemId}`, method: 'PATCH', body: { responseReference: data.responseReference } };
       default:
         return null;
     }
@@ -145,7 +159,7 @@
       case 'pending':
         return { url: '/api/site-updates/pending', method: 'GET', body: null };
       case 'publish':
-        return { url: '/api/site-updates', method: 'POST', body: { title: data.title, body: data.summary, category: 'general' } };
+        return { url: '/api/site-updates', method: 'POST', body: { title: data.title, content: data.summary, updateType: 'announcement' } };
       default:
         return null;
     }
@@ -268,20 +282,34 @@
 
   // สร้างรายการอุปกรณ์ (items) จาก Serial Number ที่กรอกในฟอร์ม
   function buildJobItems(task) {
-    const serials = Array.isArray(task.assetIdentifiers) && task.assetIdentifiers.length
+    const enteredSerials = Array.isArray(task.assetIdentifiers) && task.assetIdentifiers.length
       ? task.assetIdentifiers
       : [task.assetIdentifier].filter(Boolean);
-    const list = serials.length ? serials : [''];
+    const serials = enteredSerials.map(serial => String(serial || '').trim()).filter(Boolean);
+    if (serials.some(serial => serial.length > 100)) {
+      const error = new Error('Serial Number ต้องมีความยาวไม่เกิน 100 ตัวอักษร');
+      error.status = 400;
+      throw error;
+    }
+    const normalizedSerials = serials.map(serial => serial.toLowerCase());
+    if (new Set(normalizedSerials).size !== normalizedSerials.length) {
+      const error = new Error('Serial Number ซ้ำกัน กรุณาตรวจสอบข้อมูล');
+      error.status = 400;
+      throw error;
+    }
     const existingItems = Array.isArray(task.items) ? task.items : [];
-    return list.map((serial, index) => {
-      const existing = existingItems.find(item => item.serialNumber === serial) || existingItems[index];
+    return serials.map((serial, index) => {
+      const existing = existingItems.find(item =>
+        String(item.serialNumber || '').toLowerCase() === serial.toLowerCase()
+      ) || existingItems[index];
       return {
         ...(existing && existing.id ? { id: existing.id } : {}),
         itemName: task.detail || (existing && existing.itemName) || 'รายการงาน',
-        serialNumber: serial || null,
+        serialNumber: serial,
         // ใช้แผนกจริงของอุปกรณ์ ไม่ใช้ชื่อผู้ที่แจ้ง (requester) มาเป็นแผนก
         department: (existing && existing.department) || task.itemDepartment || null,
-        assignedUserId: (existing && existing.assignedUserId) || null
+        assignedUserId: (existing && existing.assignedUserId) || null,
+        assistantUserId: (existing && existing.assistantUserId) || null
       };
     });
   }
@@ -406,8 +434,8 @@
           notifications: (result.notifications || []).map(item => ({
             id: item.id,
             title: item.title,
-            message: item.body,
-            isRead: Boolean(item.readAt),
+            message: item.message,
+            isRead: Boolean(item.isRead),
             createdAt: item.createdAt
           })),
           unreadCount: Number(result.unread || 0)
@@ -527,6 +555,23 @@
         })),
       };
     }
+    if (type === 'reports' && action === 'eligible' && Array.isArray(result.eligibleItems)) {
+      result = {
+        items: result.eligibleItems.map(item => ({
+          id: item.itemId,
+          jobId: item.jobId,
+          jobNumber: item.jobNumber,
+          jobName: item.jobName || '',
+          serialNumber: item.serialNumber,
+          itemName: item.itemName,
+          technician: item.supervisor || '',
+          reportSessionId: item.reportSessionId || null,
+          formUrl: item.formUrl || '',
+          status: item.reportStatus || 'pending'
+        })),
+        reports: result.reports || []
+      };
+    }
     if (type === 'siteUpdates' && action === 'pending') {
       result = result.updates && result.updates.length > 0
         ? { changes: result.updates.map((update) => ({ area: update.title, action: 'updated', count: 1 })) }
@@ -535,10 +580,10 @@
     if (type === 'siteUpdates' && action === 'list' && Array.isArray(result.updates)) {
       result.updates = result.updates.map((update) => {
         const item = update && typeof update === 'object' ? update : {};
-        const summary = typeof item.summary === 'string'
-          ? item.summary
-          : typeof item.body === 'string'
-            ? item.body
+        const summary = typeof item.content === 'string'
+          ? item.content
+          : typeof item.summary === 'string'
+            ? item.summary
             : '';
         return { ...item, summary, changes: [] };
       });

@@ -19,7 +19,11 @@ export async function GET(_request: Request, context: { params: Promise<{ jobId:
     if (!uuidPattern.test(jobId)) return NextResponse.json({ error: "รหัสงานไม่ถูกต้อง" }, { status: 400 });
 
     const db = getDatabase();
-    const [jobs] = await db.execute("SELECT id FROM install_jobs WHERE id=? AND deleted_at IS NULL LIMIT 1", [jobId]);
+    const [jobs] = await db.execute(
+      `SELECT j.id FROM install_jobs j
+       WHERE j.id=? AND j.deleted_at IS NULL LIMIT 1`,
+      [jobId],
+    );
     if (!(jobs as { id: string }[]).length) return NextResponse.json({ error: "ไม่พบงาน" }, { status: 404 });
     const [history] = await db.execute(
       `SELECT l.id,l.old_status AS oldStatus,l.new_status AS newStatus,
@@ -39,8 +43,12 @@ export async function PATCH(request: Request, context: { params: Promise<{ jobId
   try {
     const user = await getCurrentUser();
     if (!user) return NextResponse.json({ error: "กรุณาเข้าสู่ระบบ" }, { status: 401 });
+    if (user.role === "technician") {
+      return NextResponse.json({ error: "Technician ไม่สามารถเปลี่ยนสถานะ SO ได้" }, { status: 403 });
+    }
     await requirePermission(user.id, "jobs.change_status");
     const { jobId } = await context.params;
+    if (!uuidPattern.test(jobId)) return NextResponse.json({ error: "รหัสงานไม่ถูกต้อง" }, { status: 400 });
     const body = await readJsonObject(request);
     if (!body) return NextResponse.json({ error: "ข้อมูลไม่ถูกต้อง" }, { status: 400 });
     const next = body.status;
@@ -61,25 +69,57 @@ export async function PATCH(request: Request, context: { params: Promise<{ jobId
     const connection = await getDatabase().getConnection();
     try {
       await connection.beginTransaction();
-      const [rows] = await connection.execute("SELECT status,created_by_user_id AS createdBy,supervisor_user_id AS supervisorId,assistant_user_id AS assistantId,job_number AS jobNumber FROM install_jobs WHERE id=? AND deleted_at IS NULL FOR UPDATE", [jobId]);
-      const current = (rows as { status: string; createdBy: string; supervisorId: string | null; assistantId: string | null; jobNumber: string }[])[0];
+      const [rows] = await connection.execute(
+        `SELECT j.status,j.created_by AS createdBy,j.supervisor_id AS supervisorId,j.job_number AS jobNumber
+         FROM install_jobs j WHERE j.id=? AND j.deleted_at IS NULL FOR UPDATE`,
+        [jobId],
+      );
+      const current = (rows as { status: string; createdBy: string; supervisorId: string; jobNumber: string }[])[0];
       if (!current) { await connection.rollback(); return NextResponse.json({ error: "ไม่พบงาน" }, { status: 404 }); }
-      const assignedToJob = [current.supervisorId, current.assistantId]
-        .some((assignedUserId) => assignedUserId?.toLowerCase() === user.id.toLowerCase());
-      if (user.role !== "admin" && !assignedToJob) {
+      const [itemRows] = await connection.execute(
+        `SELECT i.id,i.status,
+          COALESCE(ia.main_assignee_id,i.assigned_user_id) AS mainAssigneeId,
+          ia.assistant_assignee_id AS assistantAssigneeId
+         FROM install_job_items i LEFT JOIN item_assignments ia ON ia.item_id=i.id
+         WHERE i.job_id=? AND i.deleted_at IS NULL
+         ORDER BY i.id FOR UPDATE`,
+        [jobId],
+      );
+      const items = itemRows as {
+        id: string;
+        status: string;
+        mainAssigneeId: string | null;
+        assistantAssigneeId: string | null;
+      }[];
+      const assignedToJob = current.supervisorId?.toLowerCase() === user.id.toLowerCase() ||
+        items.some((item) => [item.mainAssigneeId, item.assistantAssigneeId]
+          .some((assigneeId) => assigneeId?.toLowerCase() === user.id.toLowerCase()));
+      if (!["admin", "head_technician", "store", "technician"].includes(user.role) ||
+          (user.role === "technician" && !assignedToJob)) {
         await connection.rollback();
         return NextResponse.json({ error: "ไม่มีสิทธิ์เปลี่ยนสถานะงานนี้" }, { status: 403 });
       }
       const allowedTransition = current.status === next || (current.status === "waiting" && next === "progress") || (current.status === "progress" && next === "done");
       if (!allowedTransition) { await connection.rollback(); return NextResponse.json({ error: "ไม่อนุญาตให้ย้อนสถานะงาน" }, { status: 409 }); }
+      if (next === "done" &&
+          (items.length === 0 || items.some((item) => item.status !== "done"))) {
+        await connection.rollback();
+        return NextResponse.json({ error: "ต้องทำ S/N ทุกชิ้นให้เสร็จก่อนปิด SO" }, { status: 409 });
+      }
       if (current.status !== next) {
-        await connection.execute("UPDATE install_jobs SET status=?,updated_by_user_id=? WHERE id=?", [next, user.id, jobId]);
+        await connection.execute("UPDATE install_jobs SET status=?,updated_by=? WHERE id=?", [next, user.id, jobId]);
         await connection.execute("INSERT INTO job_status_logs (id,job_id,old_status,new_status,changed_by_user_id,reauthenticated) VALUES (?,?,?,?,?,?)", [randomUUID(), jobId, current.status, next, user.id, reauthenticated]);
-        const recipients = [...new Set([current.createdBy, current.supervisorId, current.assistantId].filter((recipient): recipient is string => Boolean(recipient) && recipient !== user.id))];
+        const recipients = [...new Set([
+          current.createdBy,
+          current.supervisorId,
+          ...items.flatMap((item) => [item.mainAssigneeId, item.assistantAssigneeId]),
+        ].filter((recipient): recipient is string => Boolean(recipient) && recipient !== user.id))];
         for (const recipient of recipients) {
           await connection.execute(
-            "INSERT INTO user_notifications (id,user_id,title,body,href) VALUES (?,?,?,?,?)",
-            [randomUUID(), recipient, "สถานะงานมีการเปลี่ยนแปลง", `งาน ${current.jobNumber} เปลี่ยนเป็น ${next}`, `/install`],
+            `INSERT INTO user_notifications
+             (id,user_id,notification_type,title,message,reference_type,reference_id)
+             VALUES (?,?,'job_status_changed',?,?,?,?)`,
+            [randomUUID(), recipient, "สถานะงานมีการเปลี่ยนแปลง", `งาน ${current.jobNumber} เปลี่ยนเป็น ${next}`, "install_job", jobId],
           );
         }
         await writeAuditLog(connection, user.id, "job.status_changed", "install_job", jobId, { oldStatus: current.status, newStatus: next, reauthenticated });

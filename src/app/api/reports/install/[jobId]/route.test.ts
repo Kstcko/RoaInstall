@@ -1,0 +1,58 @@
+import { beforeEach, describe, expect, it, vi } from "vitest";
+
+const mocks = vi.hoisted(() => ({
+  getCurrentUser: vi.fn(),
+  getDatabase: vi.fn(),
+  connection: {
+    beginTransaction: vi.fn(),
+    execute: vi.fn(),
+    commit: vi.fn(),
+    rollback: vi.fn(),
+    release: vi.fn(),
+  },
+  requirePermission: vi.fn(),
+  writeAuditLog: vi.fn(),
+  validateCsrfToken: vi.fn(),
+}));
+
+vi.mock("@/lib/auth", () => ({ getCurrentUser: mocks.getCurrentUser }));
+vi.mock("@/lib/db", () => ({ getDatabase: mocks.getDatabase }));
+vi.mock("@/lib/permissions", () => ({ requirePermission: mocks.requirePermission }));
+vi.mock("@/lib/audit", () => ({ writeAuditLog: mocks.writeAuditLog }));
+vi.mock("@/lib/csrf", () => ({ validateCsrfToken: mocks.validateCsrfToken }));
+
+const userId = "22222222-2222-4222-8222-222222222222";
+const itemId = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
+
+describe("PATCH /api/reports/install/[jobId]", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    mocks.getCurrentUser.mockResolvedValue({ id: userId, role: "admin" });
+    mocks.getDatabase.mockReturnValue({ getConnection: vi.fn(async () => mocks.connection) });
+    mocks.requirePermission.mockResolvedValue(undefined);
+    mocks.writeAuditLog.mockResolvedValue(undefined);
+    mocks.validateCsrfToken.mockResolvedValue(true);
+    mocks.connection.execute.mockReset();
+  });
+
+  it("marks a report submitted only after an administrator supplies a reference", async () => {
+    mocks.connection.execute
+      .mockResolvedValueOnce([[{ id: "session-1", status: "pending" }], []])
+      .mockResolvedValueOnce([{ affectedRows: 1 }, []]);
+
+    const { PATCH } = await import("@/app/api/reports/install/[jobId]/route");
+    const response = await PATCH(new Request(`http://localhost/api/reports/install/${itemId}`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ responseReference: "response-123" }),
+    }), { params: Promise.resolve({ jobId: itemId }) });
+
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual({ ok: true, submitted: true });
+    expect(mocks.connection.execute).toHaveBeenCalledWith(
+      expect.stringContaining("SET response_reference=?,status='submitted'"),
+      ["response-123", userId, "session-1"],
+    );
+    expect(mocks.connection.commit).toHaveBeenCalledOnce();
+  });
+});

@@ -5,6 +5,8 @@ document.addEventListener('DOMContentLoaded', async () => {
     store: 'Store',
     user: 'User',
     head_technician: 'หัวหน้าช่าง',
+    technician: 'ช่าง',
+    intern: 'นักศึกษาฝึกงาน',
   };
   const profileInfo = document.getElementById('profileInfo');
   const profileMessage = document.getElementById('profileMessage');
@@ -69,6 +71,7 @@ document.addEventListener('DOMContentLoaded', async () => {
     const fullName = `${user.firstName || ''} ${user.lastName || ''}`.trim() || 'ผู้ใช้งาน';
     document.getElementById('profileName').textContent = fullName;
     document.getElementById('profileEmail').textContent = user.email || '-';
+    document.getElementById('profilePhone').textContent = user.phone || '-';
     document.getElementById('profileRole').textContent = roleLabels[user.role] || 'ยังไม่ได้กำหนด';
     document.getElementById('profileImage').src = user.avatar || 'https://i.pravatar.cc/128?img=12';
     document.getElementById('profileImage').alt = `รูปโปรไฟล์ของ ${fullName}`;
@@ -88,6 +91,9 @@ document.addEventListener('DOMContentLoaded', async () => {
   // เติมช่องแก้ไขด้วยชื่อปัจจุบันก่อนเปิดฟอร์ม
   const setProfileFormValues = () => {
     document.getElementById('displayNameInput').value = currentUser.displayName || currentUser.firstName || '';
+    document.getElementById('emailInput').value = currentUser.email || '';
+    document.getElementById('phoneInput').value = currentUser.phone || '';
+    document.getElementById('currentProfilePasswordInput').value = '';
   };
 
   try {
@@ -119,26 +125,31 @@ document.addEventListener('DOMContentLoaded', async () => {
   document.getElementById('cancelProfileButton').addEventListener('click', () => {
     profileForm.hidden = true;
     editProfileButton.hidden = false;
+    document.getElementById('currentProfilePasswordInput').value = '';
   });
 
   profileForm.addEventListener('submit', async event => {
     event.preventDefault();
     if (!profileForm.reportValidity()) return;
-    if (!await AppDialogs.confirm('ยืนยันบันทึกการเปลี่ยนแปลงชื่อที่แสดงหรือไม่?', {
+    if (!await AppDialogs.confirm('ยืนยันบันทึกข้อมูลโปรไฟล์หรือไม่?', {
       title: 'บันทึกข้อมูลโปรไฟล์',
       confirmText: 'บันทึก'
     })) return;
 
     const submitButton = document.getElementById('saveProfileButton');
     submitButton.disabled = true;
-    profileMessage.textContent = 'กำลังบันทึกชื่อ...';
+    profileMessage.textContent = 'กำลังบันทึกข้อมูลโปรไฟล์...';
     try {
       const result = await request('updateProfile', {
-        displayName: document.getElementById('displayNameInput').value
+        displayName: document.getElementById('displayNameInput').value,
+        email: document.getElementById('emailInput').value,
+        phone: document.getElementById('phoneInput').value,
+        currentPassword: document.getElementById('currentProfilePasswordInput').value
       });
       displayUser(result.user);
       profileForm.hidden = true;
       profileMessage.textContent = result.message;
+      document.getElementById('currentProfilePasswordInput').value = '';
     } catch (error) {
       profileMessage.textContent = error.message;
     } finally {
@@ -179,8 +190,7 @@ document.addEventListener('DOMContentLoaded', async () => {
 
   // ส่งภาพ avatar ใหม่ไปบันทึกแล้วอัปเดตโปรไฟล์
   const saveAvatar = async avatar => {
-    const avatarStyle = currentUser.avatarStyle || 'circle';
-    const result = await request('updateAvatar', { avatar, avatarStyle });
+    const result = await request('updateAvatar', { avatar });
     displayUser(result.user);
     profileMessage.textContent = result.message;
   };

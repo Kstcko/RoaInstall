@@ -17,9 +17,12 @@ export async function GET() {
     const db = getDatabase();
     const [[rows], [roles], [settings]] = await Promise.all([
       db.execute(
-        `SELECT u.id,u.username,u.email,u.display_name AS displayName,u.created_at AS createdAt,
-          r.code AS role,r.name AS roleName,(u.is_active=1) AS active,u.last_login_at AS lastLoginAt
+        `SELECT u.id,u.username,u.email,u.phone,u.display_name AS displayName,u.created_at AS createdAt,
+          r.code AS role,r.name AS roleName,
+          (u.is_active=1 AND u.suspended_at IS NULL) AS active,
+          u.suspended_at AS suspendedAt,u.last_login_at AS lastLoginAt
          FROM users u JOIN roles r ON r.id=u.role_id
+         WHERE u.deleted_at IS NULL
          ORDER BY u.is_active DESC,u.display_name ASC`,
       ),
       db.execute("SELECT code,name FROM roles WHERE is_active=1 ORDER BY name ASC"),
@@ -49,9 +52,10 @@ export async function POST(request: Request) {
     const username = typeof body.username === "string" ? body.username.trim() : "";
     const email = typeof body.email === "string" ? body.email.trim().toLowerCase() : "";
     const displayName = typeof body.displayName === "string" ? body.displayName.trim() : "";
+    const phone = typeof body.phone === "string" ? body.phone.trim() : "";
     const password = typeof body.password === "string" ? body.password : "";
     const roleCode = typeof body.role === "string" ? body.role : "";
-    if (!/^[a-zA-Z0-9._-]{3,80}$/.test(username) || email.length > 254 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) || !displayName || displayName.length > 160 || password.length < 12 || password.length > 256 || !roleCode) {
+    if (!/^[a-zA-Z0-9._-]{3,80}$/.test(username) || email.length > 254 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) || !displayName || displayName.length > 160 || phone.length > 30 || !/^[0-9+(). -]*$/.test(phone) || password.length < 12 || password.length > 256 || !roleCode) {
       return NextResponse.json({ error: "ตรวจสอบชื่อผู้ใช้ อีเมล ชื่อที่แสดง บทบาท และรหัสผ่านอย่างน้อย 12 ตัวอักษร" }, { status: 400 });
     }
 
@@ -65,9 +69,9 @@ export async function POST(request: Request) {
     try {
       await connection.beginTransaction();
       await connection.execute(
-        `INSERT INTO users (id,username,email,display_name,password_hash,role_id,is_active)
-         VALUES (?,?,?,?,?,?,TRUE)`,
-        [userId, username, email, displayName, passwordHash, role.id],
+        `INSERT INTO users (id,username,email,phone,display_name,password_hash,role_id,is_active)
+         VALUES (?,?,?,?,?,?,?,TRUE)`,
+        [userId, username, email, phone || null, displayName, passwordHash, role.id],
       );
       await writeAuditLog(connection, actor.id, "user.created", "user", userId, { role: roleCode });
       await connection.commit();

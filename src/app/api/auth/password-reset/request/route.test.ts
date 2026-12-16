@@ -93,6 +93,31 @@ describe("POST /api/auth/password-reset/request", () => {
     expect(mockAfter).not.toHaveBeenCalled();
   });
 
+  it("does not create a reset token or reveal account role for Intern", async () => {
+    mockExecute.mockResolvedValueOnce([[], []]);
+    const { POST } = await import("@/app/api/auth/password-reset/request/route");
+    const request = new Request("http://localhost/api/auth/password-reset/request", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ email: "intern@example.com" }),
+    });
+
+    const response = await POST(request);
+    const scheduledCallback = mockAfter.mock.calls[0][0] as () => Promise<void>;
+    await scheduledCallback();
+
+    expect(response.status).toBe(202);
+    expect(await response.json()).toEqual({
+      message: "หากอีเมลนี้มีบัญชีอยู่ ระบบจะส่งลิงก์ตั้งรหัสผ่านให้",
+    });
+    expect(mockExecute).toHaveBeenCalledWith(
+      expect.stringContaining("r.code<>'intern'"),
+      ["intern@example.com"],
+    );
+    expect(mockConnectionExecute).not.toHaveBeenCalled();
+    expect(sendPasswordResetEmail).not.toHaveBeenCalled();
+  });
+
   it("keeps earlier unexpired reset tokens when scheduling another email", async () => {
     mockExecute.mockResolvedValueOnce([[
       { id: "account-1", email: "person@example.com", displayName: "Person" },
@@ -111,9 +136,17 @@ describe("POST /api/auth/password-reset/request", () => {
     await scheduledCallback();
 
     expect(response.status).toBe(202);
+    expect(mockExecute).toHaveBeenCalledWith(
+      expect.stringContaining("r.code<>'intern'"),
+      ["person@example.com"],
+    );
+    expect(mockConnectionExecute).toHaveBeenCalledWith(
+      expect.stringContaining("r.code<>'intern'"),
+      ["account-1"],
+    );
     expect(sendPasswordResetEmail).toHaveBeenCalledTimes(1);
     expect(mockConnectionExecute).not.toHaveBeenCalledWith(
-      expect.stringContaining("DELETE FROM password_reset_tokens WHERE user_id=?"),
+      expect.stringContaining("DELETE FROM user_tokens WHERE user_id=?"),
       expect.anything(),
     );
   });

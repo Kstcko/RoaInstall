@@ -14,6 +14,9 @@ async function updateProfile(request: Request) {
   try {
     const actor = await getCurrentUser();
     if (!actor) return NextResponse.json({ error: "กรุณาเข้าสู่ระบบ" }, { status: 401 });
+    if (actor.role === "intern") {
+      return NextResponse.json({ error: "Intern ไม่สามารถแก้ไขข้อมูลได้" }, { status: 403 });
+    }
     const body = await readJsonObject(request);
     if (!body) return NextResponse.json({ error: "ข้อมูลไม่ถูกต้อง" }, { status: 400 });
 
@@ -21,15 +24,27 @@ async function updateProfile(request: Request) {
       return NextResponse.json({ error: "CSRF token ไม่ถูกต้องหรือขาดหายไป" }, { status: 403 });
     }
 
+    const displayNameSpecified = body.displayName !== undefined || body.firstName !== undefined || body.lastName !== undefined;
     const firstName = typeof body.firstName === "string" ? body.firstName.trim() : "";
     const lastName = typeof body.lastName === "string" ? body.lastName.trim() : "";
-    const displayName = typeof body.displayName === "string" ? body.displayName.trim() : `${firstName} ${lastName}`.trim();
+    const displayName = displayNameSpecified
+      ? typeof body.displayName === "string" ? body.displayName.trim() : `${firstName} ${lastName}`.trim()
+      : undefined;
+    const email = body.email === undefined
+      ? undefined
+      : typeof body.email === "string" ? body.email.trim().toLowerCase() : "";
+    const phone = body.phone === undefined
+      ? undefined
+      : typeof body.phone === "string" ? body.phone.trim() || null : "";
     const avatar = typeof body.avatar === "string" ? body.avatar : undefined;
-    const avatarStyle = typeof body.avatarStyle === "string" ? body.avatarStyle : undefined;
     const currentPassword = typeof body.currentPassword === "string" ? body.currentPassword : "";
     const newPassword = typeof body.newPassword === "string" ? body.newPassword : "";
-    const passwordChange = currentPassword.length > 0 || newPassword.length > 0;
-    if (!displayName || displayName.length > 160 || (passwordChange && (!currentPassword || newPassword.length < 12 || newPassword.length > 256))) {
+    const passwordChange = newPassword.length > 0;
+    if ((displayName !== undefined && (!displayName || displayName.length > 160)) ||
+        (email !== undefined && (email.length > 254 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email))) ||
+        (phone !== undefined && (typeof phone !== "string" || phone.length > 30 || !/^[0-9+(). -]*$/.test(phone))) ||
+        (passwordChange && (!currentPassword || newPassword.length < 12 || newPassword.length > 256)) ||
+        (displayName === undefined && email === undefined && phone === undefined && avatar === undefined && !passwordChange)) {
       return NextResponse.json({ error: "กรุณาตรวจสอบชื่อที่แสดงและรหัสผ่าน (รหัสผ่านใหม่อย่างน้อย 12 ตัวอักษร)" }, { status: 400 });
     }
     if (avatar !== undefined) {
@@ -47,13 +62,24 @@ async function updateProfile(request: Request) {
     const connection = await db.getConnection();
     try {
       await connection.beginTransaction();
-      const [rows] = await connection.execute("SELECT password_hash AS passwordHash FROM users WHERE id=? AND is_active=1 FOR UPDATE", [actor.id]);
-      const account = (rows as { passwordHash: string }[])[0];
+      const [rows] = await connection.execute(
+        `SELECT password_hash AS passwordHash,email,phone FROM users
+         WHERE id=? AND is_active=1 AND suspended_at IS NULL AND deleted_at IS NULL FOR UPDATE`,
+        [actor.id],
+      );
+      const account = (rows as { passwordHash: string; email: string; phone: string | null }[])[0];
       if (!account) {
         await connection.rollback();
         return NextResponse.json({ error: "ไม่พบบัญชีที่ใช้งาน" }, { status: 404 });
       }
-      if (passwordChange) {
+      const emailChanged = email !== undefined && email !== account.email;
+      const phoneChanged = phone !== undefined && phone !== account.phone;
+      const contactChanged = emailChanged || phoneChanged;
+      if (contactChanged && !currentPassword) {
+        await connection.rollback();
+        return NextResponse.json({ error: "กรุณายืนยันรหัสผ่านปัจจุบันก่อนเปลี่ยนอีเมลหรือเบอร์โทรศัพท์" }, { status: 400 });
+      }
+      if (passwordChange || contactChanged) {
         // จำกัดจำนวนครั้งที่ทายรหัสผ่านปัจจุบัน เพื่อกันการทายซ้ำ ๆ
         const rateKey = getRateLimitKey("profile-password", actor.id);
         if (await isRateLimited(rateKey)) {
@@ -67,8 +93,21 @@ async function updateProfile(request: Request) {
         }
         await clearFailedAttempts(rateKey);
       }
-      const updates = ["display_name=?"];
-      const values = [displayName];
+      const updates: string[] = [];
+      const values: (string | null)[] = [];
+      if (displayName !== undefined) {
+        updates.push("display_name=?");
+        values.push(displayName);
+      }
+      if (emailChanged) {
+        updates.push("email=?");
+        values.push(email!);
+        updates.push("email_verified_at=NULL");
+      }
+      if (phoneChanged) {
+        updates.push("phone=?");
+        values.push(phone ?? null);
+      }
       if (passwordChange) {
         const passwordHash = await hashPassword(newPassword);
         updates.push("password_hash=?");
@@ -78,16 +117,21 @@ async function updateProfile(request: Request) {
         updates.push("avatar=?");
         values.push(avatar);
       }
-      if (avatarStyle !== undefined) {
-        updates.push("avatar_style=?");
-        values.push(avatarStyle);
+      if (!updates.length) {
+        await connection.rollback();
+        return NextResponse.json({ ok: true, passwordChanged: false });
       }
       values.push(actor.id);
       await connection.execute(`UPDATE users SET ${updates.join(",")} WHERE id=?`, values);
       if (passwordChange) {
         await connection.execute("UPDATE auth_sessions SET revoked_at=UTC_TIMESTAMP(3) WHERE user_id=? AND revoked_at IS NULL", [actor.id]);
       }
-      await writeAuditLog(connection, actor.id, passwordChange ? "profile.password_changed" : "profile.updated", "user", actor.id, { passwordChanged: passwordChange, avatarChanged: !!avatar });
+      await writeAuditLog(connection, actor.id, passwordChange ? "profile.password_changed" : "profile.updated", "user", actor.id, {
+        passwordChanged: passwordChange,
+        emailChanged,
+        phoneChanged,
+        avatarChanged: !!avatar,
+      });
       await connection.commit();
     } catch (error) {
       await connection.rollback();
@@ -98,7 +142,15 @@ async function updateProfile(request: Request) {
 
     if (passwordChange) await destroySession();
     return NextResponse.json({ ok: true, passwordChanged: passwordChange });
-  } catch {
+  } catch (error) {
+    const code = error && typeof error === "object" && "code" in error ? error.code : "UNKNOWN";
+    if (code === "ER_DUP_ENTRY") {
+      return NextResponse.json({ error: "อีเมลนี้ถูกใช้งานแล้ว" }, { status: 409 });
+    }
+    console.error("[api/profile] update failed", {
+      name: error instanceof Error ? error.name : "UnknownError",
+      code,
+    });
     return NextResponse.json({ error: "ไม่สามารถบันทึกข้อมูลโปรไฟล์ได้" }, { status: 503 });
   }
 }
