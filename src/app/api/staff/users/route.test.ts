@@ -79,7 +79,7 @@ describe("/api/staff/users collection", () => {
       if (query.includes("SELECT code,name FROM roles")) {
         return [[{ code: "technician", name: "Technician" }], []];
       }
-      if (query.includes("SELECT value FROM site_settings")) return [[{ value: "1" }], []];
+      if (query.includes("SELECT setting_value AS value FROM site_settings")) return [[{ value: "1" }], []];
       return [[], []];
     });
     mocks.getConnection.mockResolvedValue(mocks.connection);
