@@ -268,8 +268,8 @@ export async function POST(request: Request) {
         }
       }
       await connection.execute(
-        "INSERT INTO job_status_logs (id,job_id,old_status,new_status,changed_by_user_id) VALUES (?,?,NULL,'waiting',?)",
-        [randomUUID(), id, user.id],
+        "INSERT INTO job_status_logs (id,job_id,old_status,new_status,changed_by,job_number_snapshot) VALUES (?,?,NULL,'waiting',?,?)",
+        [randomUUID(), id, user.id, jobNumber],
       );
       const recipients = [...new Set([
         supervisorId,
