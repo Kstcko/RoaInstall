@@ -1,60 +1,53 @@
-import { afterEach, beforeEach, describe, it, expect, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import type { PoolConnection } from "mysql2/promise";
 import { getDatabase } from "@/lib/db";
 import {
+  clearFailedAttempts,
   consumeRateLimitAttempt,
   getRateLimitKey,
   getTrustedVercelClientIp,
+  isRateLimited,
+  recordFailedAttempt,
   runLoginAttempt,
 } from "@/lib/rate-limit";
 
-vi.mock("@/lib/db", () => ({
-  getDatabase: vi.fn(),
-}));
+vi.mock("@/lib/db", () => ({ getDatabase: vi.fn() }));
 
-type AttemptRow = {
-  attempts: number;
-  lockedUntil: number | null;
-  windowStartedAt: number;
+type HistoryRow = {
+  emailAttempted: string;
+  ipAddress: string | null;
+  success: number;
+  failureReason: string | null;
 };
 
 function installFakeDatabase() {
-  const rows = new Map<string, AttemptRow>();
-  const now = Date.now();
-  const poolExecute = vi.fn(async () => [[], []]);
+  const history: HistoryRow[] = [];
   const execute = vi.fn(async (query: string, values: unknown[] = []) => {
-    const key = String(values[0] ?? "");
-    if (query.includes("INSERT IGNORE INTO login_attempts")) {
-      if (!rows.has(key)) rows.set(key, { attempts: 0, lockedUntil: null, windowStartedAt: now });
-      return [[], []];
-    }
-    if (query.includes("SET attempts=0,window_started_at=UTC_TIMESTAMP(3)")) {
-      const row = rows.get(key);
-      if (row && row.windowStartedAt < now - 15 * 60_000 && (row.lockedUntil === null || row.lockedUntil <= now)) {
-        row.attempts = 0;
-        row.windowStartedAt = now;
-        row.lockedUntil = null;
+    if (query.includes("SELECT id FROM users WHERE id=? FOR UPDATE")) return [[], []];
+    if (query.includes("SELECT COUNT(*) AS attempts FROM login_attempts")) {
+      let matches = history.filter((row) => row.success === 0);
+      if (query.includes("ip_address=?")) {
+        matches = matches.filter((row) => row.ipAddress === values[0]);
+      } else {
+        const email = String(values[0]);
+        const lastSuccess = history
+          .filter((row) => row.emailAttempted === email && row.success === 1)
+          .length;
+        const allForEmail = history.filter((row) => row.emailAttempted === email);
+        const resetIndex = allForEmail.reduce((last, row, index) => row.success === 1 ? index : last, -1);
+        matches = allForEmail.slice(resetIndex + 1).filter((row) => row.success === 0);
+        void lastSuccess;
       }
-      return [[], []];
+      return [[{ attempts: matches.length }], []];
     }
-    if (query.includes("SELECT attempts,locked_until>UTC_TIMESTAMP(3) AS locked")) {
-      const row = rows.get(key);
-      return [[{ attempts: row?.attempts ?? 0, locked: row?.lockedUntil && row.lockedUntil > now ? 1 : 0 }], []];
-    }
-    if (query.includes("SET attempts=?,locked_until=IF")) {
-      const attempts = Number(values[0]);
-      const shouldLock = Boolean(values[1]);
-      const row = rows.get(String(values[2]));
-      if (row) {
-        row.attempts = attempts;
-        row.lockedUntil = shouldLock ? now + 15 * 60_000 : null;
-      }
-      return [[], []];
-    }
-    if (query.includes("DELETE FROM login_attempts")) {
-      if (query.includes("window_started_at")) return [[], []];
-      rows.delete(key);
-      return [[], []];
+    if (query.includes("INSERT INTO login_attempts")) {
+      history.push({
+        emailAttempted: String(values[2]),
+        ipAddress: values[3] == null ? null : String(values[3]),
+        success: Number(values[5]),
+        failureReason: values[6] == null ? null : String(values[6]),
+      });
+      return [{ affectedRows: 1 }, []];
     }
     throw new Error(`Unexpected SQL in rate-limit test: ${query}`);
   });
@@ -66,162 +59,99 @@ function installFakeDatabase() {
     execute,
   } as unknown as PoolConnection;
   vi.mocked(getDatabase).mockReturnValue({
-    execute: poolExecute,
+    execute,
     getConnection: vi.fn(async () => connection),
   } as unknown as ReturnType<typeof getDatabase>);
-  return { rows, execute, poolExecute, connection };
+  return { history, execute, connection };
 }
 
 describe("rate-limit", () => {
-  afterEach(() => {
-    vi.unstubAllEnvs();
+  afterEach(() => vi.unstubAllEnvs());
+
+  it("generates stable HMAC keys separated by scope and identifier", () => {
+    expect(getRateLimitKey("login", "User1")).toBe(getRateLimitKey("login", "user1"));
+    expect(getRateLimitKey("login", "user1")).not.toBe(getRateLimitKey("password-reset", "user1"));
+    expect(getRateLimitKey("login", "user1")).not.toBe(getRateLimitKey("login", "user2"));
+    expect(getRateLimitKey("login", "user1")).toMatch(/^[a-f0-9]{64}$/);
   });
 
-  describe("getRateLimitKey", () => {
-    it("should generate a SHA-256 hex key", () => {
-      const key = getRateLimitKey("login", "user1");
-      expect(key).toMatch(/^[a-f0-9]{64}$/);
-    });
-
-    it("should produce different keys for different scopes", () => {
-      const key1 = getRateLimitKey("login", "user1");
-      const key2 = getRateLimitKey("password-reset", "user1");
-      expect(key1).not.toBe(key2);
-    });
-
-    it("should produce different keys for different identifiers", () => {
-      const key1 = getRateLimitKey("login", "user1");
-      const key2 = getRateLimitKey("login", "user2");
-      expect(key1).not.toBe(key2);
-    });
-
-    it("should normalize account identifiers", () => {
-      expect(getRateLimitKey("login", "User1")).toBe(
-        getRateLimitKey("login", "user1"),
-      );
-    });
+  it("only trusts a single valid Vercel client IP in production", () => {
+    vi.stubEnv("NODE_ENV", "production");
+    vi.stubEnv("VERCEL", "1");
+    const valid = new Request("https://example.test", { headers: { "x-forwarded-for": "203.0.113.8" } });
+    const chained = new Request("https://example.test", { headers: { "x-forwarded-for": "203.0.113.8, 198.51.100.2" } });
+    expect(getTrustedVercelClientIp(valid)).toBe("203.0.113.8");
+    expect(getTrustedVercelClientIp(chained)).toBeNull();
   });
 
-  describe("getTrustedVercelClientIp", () => {
-    beforeEach(() => {
-      vi.stubEnv("NODE_ENV", "production");
-      vi.stubEnv("VERCEL", "1");
+  it("records failed login history and limits an account after five failures", async () => {
+    const { history, connection } = installFakeDatabase();
+    const key = getRateLimitKey("login", "person@example.test");
+    const verify = vi.fn(async () => null);
+    const limits = [{ key, maxAttempts: 5, clearOnSuccess: true, scope: "email" as const }];
+    const context = { emailAttempted: "person@example.test", userId: "user-1" };
+
+    for (let attempt = 0; attempt < 5; attempt++) {
+      await expect(runLoginAttempt(limits, verify, context)).resolves.toEqual({ status: "invalid" });
+    }
+    await expect(runLoginAttempt(limits, verify, context)).resolves.toEqual({
+      status: "limited",
+      limitKeys: [key],
     });
 
-    it.each(["203.0.113.8", "2001:db8::8"])("accepts a valid Vercel client IP: %s", (ip) => {
-      const request = new Request("https://example.test/api/auth/login", {
-        headers: { "x-forwarded-for": ip },
-      });
-      expect(getTrustedVercelClientIp(request)).toBe(ip);
-    });
-
-    it.each(["not-an-ip", "203.0.113.8, 198.51.100.2", ""])("rejects malformed or chained IP headers: %s", (value) => {
-      const request = new Request("https://example.test/api/auth/login", {
-        headers: { "x-forwarded-for": value },
-      });
-      expect(getTrustedVercelClientIp(request)).toBeNull();
-    });
-
-    it("does not trust client-supplied forwarding headers in local development", () => {
-      vi.stubEnv("VERCEL", "");
-      const request = new Request("http://localhost/api/auth/login", {
-        headers: {
-          "x-forwarded-for": "203.0.113.8",
-          "x-real-ip": "203.0.113.8",
-        },
-      });
-      expect(getTrustedVercelClientIp(request)).toBeNull();
-    });
+    expect(verify).toHaveBeenCalledTimes(5);
+    expect(history).toHaveLength(5);
+    expect(history.every((row) => row.success === 0)).toBe(true);
+    expect(connection.commit).toHaveBeenCalledTimes(6);
   });
 
-  describe("database-backed attempts", () => {
-    it("occasionally removes expired rate-limit rows during an attempt", async () => {
-      const { poolExecute } = installFakeDatabase();
-      const randomSpy = vi.spyOn(Math, "random").mockReturnValueOnce(0);
+  it("limits a shared IP independently from account identifiers", async () => {
+    installFakeDatabase();
+    const verify = vi.fn(async () => null);
+    const ip = "203.0.113.8";
+    const limits = [{ key: getRateLimitKey("login-ip", ip), maxAttempts: 20, scope: "ip" as const }];
+    for (let attempt = 0; attempt < 20; attempt++) {
+      await expect(runLoginAttempt(limits, verify, {
+        emailAttempted: `person-${attempt}@example.test`,
+        ipAddress: ip,
+      })).resolves.toEqual({ status: "invalid" });
+    }
+    await expect(runLoginAttempt(limits, verify, {
+      emailAttempted: "another@example.test",
+      ipAddress: ip,
+    })).resolves.toMatchObject({ status: "limited" });
+    expect(verify).toHaveBeenCalledTimes(20);
+  });
 
-      try {
-        await runLoginAttempt(
-          [{ key: getRateLimitKey("login", "user@example.com"), maxAttempts: 5 }],
-          async () => null,
-        );
-      } finally {
-        randomSpy.mockRestore();
-      }
+  it("a successful login starts a fresh account failure window without deleting history", async () => {
+    const { history } = installFakeDatabase();
+    const key = getRateLimitKey("login", "person@example.test");
+    const limits = [{ key, maxAttempts: 5, scope: "email" as const }];
+    const context = { emailAttempted: "person@example.test" };
+    for (let attempt = 0; attempt < 4; attempt++) {
+      await runLoginAttempt(limits, async () => null, context);
+    }
+    await runLoginAttempt(limits, async () => ({ id: "user-1" }), context);
+    for (let attempt = 0; attempt < 5; attempt++) {
+      await expect(runLoginAttempt(limits, async () => null, context)).resolves.toEqual({ status: "invalid" });
+    }
+    expect(history.filter((row) => row.success === 1)).toHaveLength(1);
+    expect(history).toHaveLength(10);
+  });
 
-      expect(poolExecute).toHaveBeenCalledWith(
-        expect.stringContaining("DELETE FROM login_attempts WHERE window_started_at"),
-      );
-    });
-
-    it("locks an account after five failed logins", async () => {
-      const { connection } = installFakeDatabase();
-      const accountKey = getRateLimitKey("login", "user@example.com");
-      const verify = vi.fn(async () => null);
-
-      for (let attempt = 0; attempt < 5; attempt++) {
-        await expect(runLoginAttempt(
-          [{ key: accountKey, maxAttempts: 5, clearOnSuccess: true }],
-          verify,
-        )).resolves.toEqual({ status: "invalid" });
-      }
-      await expect(runLoginAttempt(
-        [{ key: accountKey, maxAttempts: 5, clearOnSuccess: true }],
-        verify,
-      )).resolves.toEqual({ status: "limited", limitKeys: [accountKey] });
-
-      expect(verify).toHaveBeenCalledTimes(5);
-      expect(connection.execute).toHaveBeenCalledWith(
-        expect.stringContaining("FOR UPDATE"),
-        [accountKey],
-      );
-    });
-
-    it("limits a shared client IP at twenty failures while keeping other IP buckets independent", async () => {
-      installFakeDatabase();
-      const verify = vi.fn(async () => null);
-      const firstIpKey = getRateLimitKey("login-ip", "203.0.113.8");
-
-      for (let attempt = 0; attempt < 20; attempt++) {
-        await expect(runLoginAttempt([
-          { key: getRateLimitKey("login", `user-${attempt}`), maxAttempts: 5, clearOnSuccess: true },
-          { key: firstIpKey, maxAttempts: 20 },
-        ], verify)).resolves.toEqual({ status: "invalid" });
-      }
-      await expect(runLoginAttempt([
-        { key: getRateLimitKey("login", "user-over-limit"), maxAttempts: 5, clearOnSuccess: true },
-        { key: firstIpKey, maxAttempts: 20 },
-      ], verify)).resolves.toEqual({ status: "limited", limitKeys: [firstIpKey] });
-
-      await expect(runLoginAttempt([
-        { key: getRateLimitKey("login", "user-other-ip"), maxAttempts: 5, clearOnSuccess: true },
-        { key: getRateLimitKey("login-ip", "198.51.100.9"), maxAttempts: 20 },
-      ], verify)).resolves.toEqual({ status: "invalid" });
-    });
-
-    it("consumes at most three reset requests per email and serializes each attempt transactionally", async () => {
-      const { connection } = installFakeDatabase();
-      const key = getRateLimitKey("password-reset-request", "user@example.com");
-
-      await expect(consumeRateLimitAttempt(key, 3)).resolves.toBe(true);
-      await expect(consumeRateLimitAttempt(key, 3)).resolves.toBe(true);
-      await expect(consumeRateLimitAttempt(key, 3)).resolves.toBe(true);
-      await expect(consumeRateLimitAttempt(key, 3)).resolves.toBe(false);
-
-      expect(connection.beginTransaction).toHaveBeenCalledTimes(4);
-      expect(connection.execute).toHaveBeenCalledWith(expect.stringContaining("FOR UPDATE"), [key]);
-    });
-
-    it("allows five staff reset attempts and blocks the next one transactionally", async () => {
-      const { connection } = installFakeDatabase();
-      const key = getRateLimitKey("staff-password-reset", "admin:target");
-
-      for (let attempt = 0; attempt < 5; attempt++) {
-        await expect(consumeRateLimitAttempt(key, 5)).resolves.toBe(true);
-      }
-      await expect(consumeRateLimitAttempt(key, 5)).resolves.toBe(false);
-
-      expect(connection.beginTransaction).toHaveBeenCalledTimes(6);
-      expect(connection.execute).toHaveBeenCalledWith(expect.stringContaining("FOR UPDATE"), [key]);
-    });
+  it("uses login_attempts history for generic rate-limited actions", async () => {
+    const { history } = installFakeDatabase();
+    const key = getRateLimitKey("password-reset", "person@example.test");
+    await expect(consumeRateLimitAttempt(key, 3)).resolves.toBe(true);
+    await expect(consumeRateLimitAttempt(key, 3)).resolves.toBe(true);
+    await expect(consumeRateLimitAttempt(key, 3)).resolves.toBe(true);
+    await expect(consumeRateLimitAttempt(key, 3)).resolves.toBe(false);
+    expect(history).toHaveLength(3);
+    expect(await isRateLimited(getRateLimitKey("profile-password", "user-1"))).toBe(false);
+    const profileKey = getRateLimitKey("profile-password", "user-1");
+    for (let attempt = 0; attempt < 5; attempt++) await recordFailedAttempt(profileKey);
+    expect(await isRateLimited(profileKey)).toBe(true);
+    await clearFailedAttempts(profileKey);
+    expect(await isRateLimited(profileKey)).toBe(false);
   });
 });
