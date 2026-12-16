@@ -19,7 +19,7 @@ This block is written and re-added by `next dev` — verify at `node_modules/nex
 
 - The repository contains the Next.js application; Legacy XAMPP sources are stored outside the repository. Keep the Next.js frontend in `public/` and its App Router code in `src/`.
 - Put App Router route handlers under `src/app/api/`; shared server/client utilities under `src/lib/`; shared types under `src/types/` when needed.
-- Keep SQL migrations only in `migrations/` and operational scripts only in `scripts/`.
+- Do not add SQL migration files. Database schema is managed directly in the intended TiDB database after review; keep operational scripts in `scripts/`.
 - Keep Next.js, TypeScript, React, CSS, mysql2, and TiDB. Do not introduce a new framework, styling system, dependency, or duplicate implementation without a concrete need.
 - Before adding a file, check whether an existing component, API, utility, or stylesheet already serves that purpose. Avoid duplicate files and one-off files at the repository root.
 - Preserve all staged, modified, and untracked work. Never use reset, clean, restore, or checkout to discard it.
