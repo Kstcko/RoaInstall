@@ -26,7 +26,7 @@ export async function GET() {
          ORDER BY u.is_active DESC,u.display_name ASC`,
       ),
       db.execute("SELECT code,name FROM roles WHERE is_active=1 ORDER BY name ASC"),
-      db.execute("SELECT value FROM site_settings WHERE `key` = 'developer_visible_to_admins' LIMIT 1"),
+      db.execute("SELECT setting_value AS value FROM site_settings WHERE setting_key = ? LIMIT 1", ["developer_visible_to_admins"]),
     ]);
     const developerVisibleToAdmins = (settings as { value: string }[])[0]?.value === '1';
     return NextResponse.json({ users: rows, roles, developerVisibleToAdmins });
