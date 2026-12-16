@@ -4,7 +4,7 @@ Next.js 16 application for installation job management, using TiDB Cloud through
 
 ## Repository and archives
 
-- The repository contains the Next.js application, its `public/` frontend, migrations, scripts, tests, and development documentation.
+- The repository contains the Next.js application, its `public/` frontend, scripts, tests, and development documentation.
 - Legacy source files are archived at `C:\RoaInstall-External\legacy\`.
 - Kilo-specific plans and metadata are archived at `C:\RoaInstall-External\development-tools\kilo\`.
 - Repository guidance for GitHub Copilot and other coding agents remains in `AGENTS.md`.
@@ -14,7 +14,7 @@ Next.js 16 application for installation job management, using TiDB Cloud through
 
 1. Install dependencies with `npm ci`.
 2. Copy `.env.example` to `.env.local` and set database settings, `AUTH_SECRET`, `APP_BASE_URL`, `RESEND_API_KEY`, and a verified `RESEND_FROM_EMAIL`. Keep all credentials in server-only environment variables; never prefix them with `NEXT_PUBLIC_`.
-3. Back up and inspect the target database schema, then apply the reviewed migrations in order. A new database uses `migrations/001_initial_schema.sql`; an existing database may need migrations `002_login_attempts.sql` through `013_site_update_reads.sql`. Migrations 004–013 add install-role grants, job equipment rows, announcements, notifications, audit logs, install reports, profile/site settings, nullable supervisors, the Head Technician assignment restriction, larger avatar storage, and per-user announcement read tracking. Do not apply migrations automatically or to production; review the target TiDB schema and rollback plan first.
+3. Confirm that the target TiDB database already has the required tables and columns before running the application. Schema changes are managed directly in TiDB after review; this repository does not contain or apply SQL migration files. Never modify Production as part of Preview testing.
 4. Create the first administrator with `npm run admin:create`.
 5. Start the app with `npm run dev`.
 
@@ -33,11 +33,11 @@ Use either:
 
 Do not set the URL and discrete connection fields together. `DATABASE_SSL_MODE` defaults to `verify`, which requires a trusted server certificate; provide a custom CA bundle with `DATABASE_SSL_CA`. `TIDB_CA_CERT` remains supported as a legacy alias. `DATABASE_SSL_MODE=disabled` is available only as an explicit opt-out for isolated local development; never use it for hosted databases. Invalid settings and driver failures produce sanitized internal database error codes, not errors containing credentials. The pool is created only on first database use; this does not connect during configuration validation.
 
-The driver and runtime SQL are MySQL-family specific, not a generic database adapter. The current TiDB setup is the only database target exercised by this project; MySQL and MariaDB have not been integration-tested in this task. SQL uses `?` placeholders, `UTC_TIMESTAMP`, `DATE_ADD`/`DATE_SUB`, `TIMESTAMPDIFF`, `IF`, `INSERT IGNORE`, `ON DUPLICATE KEY UPDATE`, `LIMIT`/`OFFSET`, and MySQL schema features including `ENUM`, `BOOLEAN`, InnoDB, and MySQL collations. In particular, migrations use `utf8mb4_0900_ai_ci`; validate collation availability and SQL behavior against the exact MySQL or MariaDB server version before switching. PostgreSQL and SQLite are not supported.
+The driver and runtime SQL are MySQL-family specific, not a generic database adapter. The current TiDB setup is the only database target exercised by this project; MySQL and MariaDB have not been integration-tested in this task. SQL uses `?` placeholders, `UTC_TIMESTAMP`, `DATE_ADD`/`DATE_SUB`, `TIMESTAMPDIFF`, `IF`, `INSERT IGNORE`, `ON DUPLICATE KEY UPDATE`, `LIMIT`/`OFFSET`, and MySQL schema features including `ENUM`, `BOOLEAN`, InnoDB, and MySQL collations. The existing TiDB schema uses MySQL-compatible collations; validate collation availability and SQL behavior against the exact MySQL or MariaDB server version before switching. PostgreSQL and SQLite are not supported.
 
 Run database unit tests with `npm test -- src/lib/db.test.ts`; they mock the pool and never connect to a real database. Never point tests at production or the `roainstall` database.
 
-The role foundation retains `user` as a legacy role code and recognizes `technician` and `intern` in types without renaming or inserting role rows. Admin permission checks include all permission records while normal roles continue to follow `role_permissions`. Individual-user permission overrides are not active yet. A future additive, reviewed migration should add the new role rows and an override table with nullable/absent override meaning “inherit role grant,” explicit allow/deny precedence, an admin override bypass, and no removal of existing permission codes. Existing `user` account conversion must be separately approved after reviewing assignments and grants. Preserve the active-admin locking safeguard. These schema changes remain pending approval; no migration is applied automatically.
+The role foundation retains `user` as a legacy role code and recognizes `technician` and `intern` in types without renaming or inserting role rows. Admin permission checks include all permission records while normal roles continue to follow `role_permissions`. Individual-user permission overrides are not active yet. A future additive, reviewed TiDB schema change should add the new role rows and an override table with nullable/absent override meaning “inherit role grant,” explicit allow/deny precedence, an admin override bypass, and no removal of existing permission codes. Existing `user` account conversion must be separately approved after reviewing assignments and grants. Preserve the active-admin locking safeguard. These schema changes remain pending approval; no schema is changed automatically.
 
 ## Checks
 
@@ -46,4 +46,4 @@ The role foundation retains `user` as a legacy role code and recognizes `technic
 - `npm run lint`
 - `npm run build`
 
-Database migrations are intentionally manual. The application code expects schema from migrations 002–013 for login attempts, password reset, install-role grants, job equipment, announcements, notifications, audit logging, install reports, profile settings, nullable supervisors, assignment permissions, avatar storage, and announcement read tracking. Review the current schema and back up the intended non-production database before requesting approval to apply pending migrations. New roles and individual permission overrides require a separately reviewed migration that has not been created or applied.
+Database schema is managed directly in TiDB and is not versioned as SQL migration files in this repository. Before changing schema, inspect the actual target database, prepare a reviewed SQL statement and backup/rollback plan, and obtain explicit approval. New roles and individual permission overrides require separately reviewed TiDB schema changes.
