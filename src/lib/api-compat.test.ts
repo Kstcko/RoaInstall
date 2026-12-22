@@ -23,6 +23,25 @@ function createAdapter(responseBody: unknown = { ok: true }, responseStatuses: n
       status: responseStatuses[Math.min(index, responseStatuses.length - 1)] ?? 200,
       headers: { "Content-Type": "application/json" },
     });
+
+    it("saves per-S/N assignments through the existing item update API", async () => {
+      const adapter = createAdapter();
+      const items = [{
+        id: "item-1",
+        itemName: "Laptop",
+        serialNumber: "SN-001",
+        department: "IT",
+        assignedUserId: "main-user",
+        assistantUserId: "intern-user",
+      }];
+
+      await adapter.api.tasks("updateItemAssignments", { jobId: "job-1", items });
+
+      expect(adapter.calls).toHaveLength(1);
+      expect(adapter.calls[0].url).toBe("/api/jobs/job-1/items");
+      expect(adapter.calls[0].init?.method).toBe("PUT");
+      expect(JSON.parse(String(adapter.calls[0].init?.body))).toEqual({ items });
+    });
   });
   const context: {
     window: { fetch: typeof originalFetch; AppApi?: Api };
@@ -68,6 +87,25 @@ function makeTrashJobs(start: number, count: number) {
 }
 
 function makeTrashPage(page: number, total: number, jobs: unknown[]) {
+  return {
+    jobs,
+    page,
+    pageSize: 50,
+    total,
+    totalPages: Math.max(1, Math.ceil(total / 50)),
+  };
+}
+
+function makeJobs(start: number, count: number): Record<string, unknown>[] {
+  return Array.from({ length: count }, (_, index) => ({
+    id: `job-${start + index}`,
+    jobNumber: `SO-${start + index}`,
+    jobName: `Job ${start + index}`,
+    items: [],
+  }));
+}
+
+function makeJobPage(page: number, total: number, jobs: unknown[]) {
   return {
     jobs,
     page,
@@ -228,6 +266,187 @@ describe("legacy API compatibility adapter", () => {
     expect(adapter.calls[0].init?.method).toBe("GET");
   });
 
+  it("loads Progress and its history through the existing read routes", async () => {
+    const adapter = createAdapter([
+      { progress: [{ id: "progress-1", taskName: "Install OS" }] },
+      { history: [{ action: "created" }] },
+    ]);
+    const progressResponse = await adapter.api.tasks("itemProgress", { jobId: "job/id", itemId: "item/id" });
+    const historyResponse = await adapter.api.tasks("itemProgressHistory", { jobId: "job/id", itemId: "item/id" });
+
+    expect(await progressResponse.json()).toEqual({ progress: [{ id: "progress-1", taskName: "Install OS" }] });
+    expect(await historyResponse.json()).toEqual({ history: [{ action: "created" }] });
+    expect(adapter.calls.map(({ url, init }) => [url, init?.method])).toEqual([
+      ["/api/jobs/job%2Fid/items/item%2Fid/progress", "GET"],
+      ["/api/jobs/job%2Fid/items/item%2Fid/progress/history", "GET"],
+    ]);
+  });
+
+  it("maps create and edit Progress payloads to their existing routes", async () => {
+    const adapter = createAdapter([{ progress: { id: "progress-1" } }, { ok: true }], [201, 200]);
+    const created = await adapter.api.tasks("createItemProgress", {
+      jobId: "job-1",
+      itemId: "item-1",
+      taskName: "Install OS",
+      taskDescription: "Prepare device",
+    });
+    const updated = await adapter.api.tasks("updateItemProgress", {
+      jobId: "job-1",
+      itemId: "item-1",
+      progressId: "progress-1",
+      taskName: "Install OS 2",
+      taskDescription: "",
+    });
+
+    expect(created.status).toBe(200);
+    expect(updated.status).toBe(200);
+    expect(adapter.calls.map(({ url, init }) => [url, init?.method, JSON.parse(String(init?.body))])).toEqual([
+      ["/api/jobs/job-1/items/item-1/progress", "POST", {
+        task_name: "Install OS",
+        task_description: "Prepare device",
+      }],
+      ["/api/jobs/job-1/items/item-1/progress/progress-1", "PATCH", {
+        task_name: "Install OS 2",
+        task_description: "",
+      }],
+    ]);
+  });
+
+  it("maps S/N status changes and includes reauthentication only for done", async () => {
+    const adapter = createAdapter([{ ok: true }, { ok: true }]);
+    await adapter.api.tasks("updateItemStatus", {
+      jobId: "job-1",
+      itemId: "item-1",
+      status: "progress",
+    });
+    await adapter.api.tasks("updateItemStatus", {
+      jobId: "job-1",
+      itemId: "item-1",
+      status: "done",
+      username: "tech-user",
+      password: "test-password",
+    });
+
+    expect(adapter.calls.map(({ url, init }) => [url, init?.method, JSON.parse(String(init?.body))])).toEqual([
+      ["/api/jobs/job-1/items/item-1/status", "PATCH", { status: "progress" }],
+      ["/api/jobs/job-1/items/item-1/status", "PATCH", {
+        status: "done",
+        username: "tech-user",
+        password: "test-password",
+      }],
+    ]);
+  });
+
+  it.each([
+    ["head_technician", true],
+    ["technician", false],
+    ["admin", false],
+    ["store", false],
+    ["intern", false],
+    ["user", false],
+  ])("exposes SO status control permission only for Head Technician (%s)", async (role, expected) => {
+    const adapter = createAdapter({
+      user: { id: "user-1", role },
+      permissions: ["jobs.change_status"],
+    });
+
+    const response = await adapter.api.tasks("permissions");
+    const result = await response.json();
+
+    expect(result.permissions["tasks.change_status"]).toBe(true);
+    expect(result.permissions["tasks.change_job_status"]).toBe(expected);
+  });
+
+  it("maps existing Progress create/update and S/N status permissions for the UI", async () => {
+    const adapter = createAdapter({
+      user: { id: "tech-1", role: "technician" },
+      permissions: ["progress.view", "progress.create", "progress.update", "jobs.change_status"],
+    });
+
+    const response = await adapter.api.tasks("permissions");
+    const { permissions } = await response.json();
+
+    expect(permissions).toMatchObject({
+      "progress.view": true,
+      "progress.create": true,
+      "progress.update": true,
+      "tasks.change_status": true,
+    });
+  });
+
+  it("preserves read-only Progress visibility for Intern sessions", async () => {
+    const adapter = createAdapter({
+      user: { id: "intern-1", role: "intern" },
+      permissions: ["jobs.view", "progress.view"],
+    });
+
+    const response = await adapter.api.tasks("permissions");
+    const result = await response.json();
+
+    expect(result.permissions["progress.view"]).toBe(true);
+    expect(result.permissions["tasks.edit"]).toBe(false);
+    expect(result.permissions["tasks.assign"]).toBe(false);
+  });
+
+  it.each([
+    ["head_technician", true],
+    ["technician", false],
+    ["admin", false],
+    ["store", false],
+    ["intern", false],
+    ["user", false],
+  ])("exposes assignment control only for Head Technician (%s)", async (role, expected) => {
+    const adapter = createAdapter({
+      user: { id: "user-1", role },
+      permissions: ["jobs.assign_supervisor"],
+    });
+
+    const response = await adapter.api.tasks("permissions");
+    const result = await response.json();
+
+    expect(result.permissions["tasks.assign"]).toBe(expected);
+  });
+
+  it.each([
+    ["head_technician", ["jobs.assign_supervisor"], true, false, false],
+    ["technician", ["jobs.view", "jobs.change_status"], false, false, false],
+    ["admin", ["jobs.update", "jobs.delete"], false, true, true],
+    ["store", ["jobs.update", "jobs.delete"], false, true, true],
+    ["intern", ["jobs.view"], false, false, false],
+    ["user", ["jobs.view"], false, false, false],
+  ])("maps assignment and deletion actions for %s", async (role, permissions, canAssign, canEdit, canDelete) => {
+    const adapter = createAdapter({
+      user: { id: "user-1", role },
+      permissions,
+    });
+
+    const response = await adapter.api.tasks("permissions");
+    const result = await response.json();
+
+    expect(result.permissions["tasks.assign"]).toBe(canAssign);
+    expect(result.permissions["tasks.edit"]).toBe(canEdit);
+    expect(result.permissions["tasks.delete"]).toBe(canDelete);
+  });
+
+  it("loads eligible Report items separately from the visibility-scoped Report list", async () => {
+    const adapter = createAdapter([
+      { eligibleItems: [{ itemId: "item-1", serialNumber: "SN-001" }] },
+      { reports: [{ id: "report-1" }] },
+    ]);
+
+    const eligibleResponse = await adapter.api.installReports("eligible");
+    const reportListResponse = await adapter.api.installReports("list");
+
+    expect(await eligibleResponse.json()).toMatchObject({
+      items: [{ id: "item-1", serialNumber: "SN-001" }],
+    });
+    expect(await reportListResponse.json()).toEqual({ reports: [{ id: "report-1" }] });
+    expect(adapter.calls.map(({ url, init }) => [url, init?.method])).toEqual([
+      ["/api/reports/install/eligible", "GET"],
+      ["/api/reports/install", "GET"],
+    ]);
+  });
+
   it("creates an SO without sending an incomplete S/N item when the serial field is empty", async () => {
     const adapter = createAdapter({ id: "job-id" });
 
@@ -237,10 +456,36 @@ describe("legacy API compatibility adapter", () => {
       date: "2026-01-01",
       dueAt: "2026-01-02",
       assetIdentifiers: [],
+      technicianId: "supervisor-id",
+      assistantId: "assistant-id",
     });
 
     expect(response.status).toBe(200);
-    expect(JSON.parse(String(adapter.calls[0].init?.body))).toMatchObject({ items: [] });
+    const payload = JSON.parse(String(adapter.calls[0].init?.body));
+    expect(payload).toMatchObject({ items: [] });
+    expect(payload).not.toHaveProperty("supervisorId");
+    expect(payload).not.toHaveProperty("assistantId");
+  });
+
+  it("creates an SO and unassigned S/N without sending technician assignments", async () => {
+    const adapter = createAdapter({ id: "job-id" });
+
+    await adapter.api.tasks("create", {
+      taskId: "JOB-001",
+      detail: "Computer installation",
+      date: "2026-01-01",
+      dueAt: "2026-01-02",
+      assetIdentifiers: ["SN-001"],
+    });
+
+    const payload = JSON.parse(String(adapter.calls[0].init?.body));
+    expect(payload).not.toHaveProperty("supervisorId");
+    expect(payload).not.toHaveProperty("assistantId");
+    expect(payload.items).toMatchObject([{
+      serialNumber: "SN-001",
+      assignedUserId: null,
+      assistantUserId: null,
+    }]);
   });
 
   it("preserves both primary and assistant S/N assignments in the API payload", async () => {
@@ -294,6 +539,383 @@ describe("legacy API compatibility adapter", () => {
     expect(response.status).toBe(200);
     expect(result.tasks).toHaveLength(total);
     expect(adapter.calls.map((call) => call.url)).toEqual(["/api/jobs?trash=1&page=1"]);
+  });
+
+  it("loads every SO page and preserves job and item fields", async () => {
+    const firstPageJobs = makeJobs(1, 50);
+    firstPageJobs[0] = {
+      ...firstPageJobs[0],
+      createdById: "creator-1",
+      creator: "Requester",
+      supervisorId: "supervisor-1",
+      supervisor: "Supervisor",
+      assistant: "Assistant",
+      status: "progress",
+      createdDate: "2026-01-01",
+      deliveryDate: "2026-01-05",
+      items: [
+        { id: "item-1", serialNumber: "SN-001", status: "progress", department: "IT" },
+        { id: "item-2", serialNumber: "SN-002", status: "done", department: "IT" },
+      ],
+    };
+    const adapter = createAdapter([
+      { user: { role: "head_technician" }, permissions: ["jobs.view"] },
+      makeJobPage(1, 51, firstPageJobs),
+      makeJobPage(2, 51, makeJobs(51, 1)),
+    ]);
+
+    const response = await adapter.api.tasks("list");
+    const result = await response.json();
+
+    expect(response.status).toBe(200);
+    expect(result.tasks).toHaveLength(51);
+    expect(result.tasks[0]).toMatchObject({
+      taskId: "SO-1",
+      createdById: "creator-1",
+      department: "Requester",
+      technicianId: "supervisor-1",
+      technician: "Supervisor",
+      installationAssistant: "Assistant",
+      itemDepartment: "IT",
+      assetIdentifier: "SN-001, SN-002",
+      items: [
+        { id: "item-1", status: "progress" },
+        { id: "item-2", status: "done" },
+      ],
+    });
+    expect(adapter.calls.map(({ url }) => url)).toEqual([
+      "/api/auth/session",
+      "/api/jobs?page=1",
+      "/api/jobs?page=2",
+    ]);
+  });
+
+  it.each([
+    ["valid waiting", "waiting"],
+    ["null", null],
+    ["undefined", undefined],
+    ["empty string", ""],
+    ["whitespace", " \t "],
+    ["unknown status", "unknown"],
+  ])("preserves %s SO status from the API response", async (_label, status) => {
+    const job = { ...makeJobs(1, 1)[0], status };
+    const adapter = createAdapter([
+      { user: { role: "head_technician" }, permissions: ["jobs.view"] },
+      makeJobPage(1, 1, [job]),
+    ]);
+
+    const response = await adapter.api.tasks("list");
+    const result = await response.json();
+
+    expect(response.status).toBe(200);
+    expect(result.tasks[0].status).toBe(status);
+  });
+
+  it("rejects incomplete active SO pages instead of returning partial data", async () => {
+    const adapter = createAdapter([
+      { user: { role: "head_technician" }, permissions: ["jobs.view"] },
+      makeJobPage(1, 51, makeJobs(1, 50)),
+      makeJobPage(2, 51, []),
+    ]);
+
+    const response = await adapter.api.tasks("list");
+
+    expect(response.status).toBe(503);
+    expect((await response.json()).message).toContain("เปลี่ยนแปลง");
+    expect(adapter.calls).toHaveLength(3);
+  });
+
+  it("rejects duplicate SOs across active list pages", async () => {
+    const adapter = createAdapter([
+      { user: { role: "head_technician" }, permissions: ["jobs.view"] },
+      makeJobPage(1, 51, makeJobs(1, 50)),
+      makeJobPage(2, 51, makeJobs(50, 1)),
+    ]);
+
+    const response = await adapter.api.tasks("list");
+
+    expect(response.status).toBe(503);
+    expect((await response.json()).message).toContain("ซ้ำ");
+  });
+
+  it("handles an empty active SO list", async () => {
+    const adapter = createAdapter([
+      { user: { role: "head_technician" }, permissions: ["jobs.view"] },
+      makeJobPage(1, 0, []),
+    ]);
+
+    const response = await adapter.api.tasks("list");
+
+    expect(response.status).toBe(200);
+    expect((await response.json()).tasks).toEqual([]);
+    expect(adapter.calls.map(({ url }) => url)).toEqual(["/api/auth/session", "/api/jobs?page=1"]);
+  });
+
+  it("rejects clearing the required SO supervisor before making a request", async () => {
+    const adapter = createAdapter();
+
+    const response = await adapter.api.tasks("update", {
+      id: "job-1",
+      technicianId: "",
+      assetIdentifiers: ["SN-001"],
+    });
+
+    expect(response.status).toBe(400);
+    expect((await response.json()).message).toContain("ต้องมีหัวหน้าช่าง");
+    expect(adapter.originalFetch).not.toHaveBeenCalled();
+  });
+
+  it("reports all SO updates as successful when every request succeeds", async () => {
+    const adapter = createAdapter([{ ok: true }, { ok: true }]);
+    const response = await adapter.api.tasks("bulkUpdate", {
+      tasks: [
+        { id: "job-1", taskId: "SO-001", assetIdentifiers: [] },
+        { id: "job-2", taskId: "SO-002", assetIdentifiers: [] },
+      ],
+    });
+
+    expect(await response.json()).toEqual({
+      ok: true,
+      succeeded: 2,
+      failed: 0,
+      results: [
+        { id: "job-1", taskId: "SO-001", ok: true },
+        { id: "job-2", taskId: "SO-002", ok: true },
+      ],
+    });
+    expect(adapter.calls.map(({ url }) => url)).toEqual(["/api/jobs/job-1", "/api/jobs/job-2"]);
+  });
+
+  it("continues after every SO update fails and reports each error", async () => {
+    const adapter = createAdapter(
+      [{ message: "Invalid first SO" }, { message: "Invalid second SO" }],
+      [400, 409],
+    );
+    const response = await adapter.api.tasks("bulkUpdate", {
+      tasks: [
+        { id: "job-1", taskId: "SO-001", assetIdentifiers: [] },
+        { id: "job-2", taskId: "SO-002", assetIdentifiers: [] },
+      ],
+    });
+    const result = await response.json();
+
+    expect(result).toMatchObject({
+      ok: false,
+      succeeded: 0,
+      failed: 2,
+      results: [
+        { taskId: "SO-001", ok: false, error: "Invalid first SO" },
+        { taskId: "SO-002", ok: false, error: "Invalid second SO" },
+      ],
+    });
+    expect(adapter.calls).toHaveLength(2);
+  });
+
+  it("continues to later SOs when the first update fails", async () => {
+    const adapter = createAdapter([{ message: "Rejected" }, { ok: true }], [400, 200]);
+    const response = await adapter.api.tasks("bulkUpdate", {
+      tasks: [
+        { id: "job-1", taskId: "SO-001", assetIdentifiers: [] },
+        { id: "job-2", taskId: "SO-002", assetIdentifiers: [] },
+      ],
+    });
+    const result = await response.json();
+
+    expect(result).toMatchObject({ ok: false, succeeded: 1, failed: 1 });
+    expect(result.results.map((item: { ok: boolean }) => item.ok)).toEqual([false, true]);
+    expect(adapter.calls.map(({ url }) => url)).toEqual(["/api/jobs/job-1", "/api/jobs/job-2"]);
+  });
+
+  it("continues after a middle SO failure and preserves input order", async () => {
+    const adapter = createAdapter([{ ok: true }, { message: "Rejected" }, { ok: true }], [200, 409, 200]);
+    const response = await adapter.api.tasks("bulkUpdate", {
+      tasks: [
+        { id: "job-1", taskId: "SO-001", assetIdentifiers: [] },
+        { id: "job-2", taskId: "SO-002", assetIdentifiers: [] },
+        { id: "job-3", taskId: "SO-003", assetIdentifiers: [] },
+      ],
+    });
+    const result = await response.json();
+
+    expect(result).toMatchObject({ ok: false, succeeded: 2, failed: 1 });
+    expect(result.results.map((item: { taskId: string }) => item.taskId))
+      .toEqual(["SO-001", "SO-002", "SO-003"]);
+    expect(result.results.map((item: { ok: boolean }) => item.ok)).toEqual([true, false, true]);
+    expect(result.results[1]).toMatchObject({ taskId: "SO-002", error: "Rejected" });
+    expect(adapter.calls).toHaveLength(3);
+  });
+
+  it("reports partial outcomes without an overall success result", async () => {
+    const adapter = createAdapter([{ ok: true }, { message: "Rejected" }, { message: "Unavailable" }], [200, 400, 503]);
+    const response = await adapter.api.tasks("bulkUpdate", {
+      tasks: [
+        { id: "job-1", taskId: "SO-001", assetIdentifiers: [] },
+        { id: "job-2", taskId: "SO-002", assetIdentifiers: [] },
+        { id: "job-3", taskId: "SO-003", assetIdentifiers: [] },
+      ],
+    });
+    const result = await response.json();
+
+    expect(result.ok).toBe(false);
+    expect(result.succeeded + result.failed).toBe(3);
+    expect(result.results.filter((item: { ok: boolean }) => item.ok)).toHaveLength(result.succeeded);
+    expect(result.results.filter((item: { ok: boolean }) => !item.ok)).toHaveLength(result.failed);
+    expect(result.results.filter((item: { ok: boolean }) => !item.ok).map((item: { taskId: string }) => item.taskId))
+      .toEqual(["SO-002", "SO-003"]);
+  });
+
+  it("sends an explicit assistant clear and preserves multiple serial numbers", async () => {
+    const adapter = createAdapter({ ok: true });
+    const response = await adapter.api.tasks("update", {
+      id: "job-1",
+      technicianId: "supervisor-1",
+      assistantId: "",
+      detail: "Computer installation",
+      date: "2026-01-01",
+      dueAt: "2026-01-05",
+      assetIdentifiers: ["SN-001", "SN-002"],
+      items: [
+        { id: "item-1", serialNumber: "SN-001", department: "IT" },
+        { id: "item-2", serialNumber: "SN-002", department: "IT" },
+      ],
+    });
+
+    expect(response.status).toBe(200);
+    expect(JSON.parse(String(adapter.calls[0].init?.body))).toMatchObject({
+      supervisorId: "supervisor-1",
+      assistantId: null,
+      items: [
+        { id: "item-1", serialNumber: "SN-001" },
+        { id: "item-2", serialNumber: "SN-002" },
+      ],
+    });
+  });
+
+  it("matches existing S/N items by Serial Number when the order is unchanged", async () => {
+    const adapter = createAdapter({ ok: true });
+    await adapter.api.tasks("update", {
+      id: "job-1",
+      technicianId: "supervisor-1",
+      assetIdentifiers: ["SN-001", "SN-002"],
+      items: [
+        { id: "item-1", serialNumber: "SN-001", department: "IT" },
+        { id: "item-2", serialNumber: "SN-002", department: "HR" },
+      ],
+    });
+
+    const items = JSON.parse(String(adapter.calls[0].init?.body)).items;
+    expect(items.map((item: { id?: string }) => item.id)).toEqual(["item-1", "item-2"]);
+  });
+
+  it("matches existing S/N items by Serial Number after reorder", async () => {
+    const adapter = createAdapter({ ok: true });
+    await adapter.api.tasks("update", {
+      id: "job-1",
+      technicianId: "supervisor-1",
+      assetIdentifiers: ["SN-002", "SN-001"],
+      items: [
+        { id: "item-1", serialNumber: "SN-001", department: "IT" },
+        { id: "item-2", serialNumber: "SN-002", department: "HR" },
+      ],
+    });
+
+    const items = JSON.parse(String(adapter.calls[0].init?.body)).items;
+    expect(items).toMatchObject([
+      { id: "item-2", serialNumber: "SN-002" },
+      { id: "item-1", serialNumber: "SN-001" },
+    ]);
+  });
+
+  it("does not assign an old item ID to a newly added S/N", async () => {
+    const adapter = createAdapter({ ok: true });
+    await adapter.api.tasks("update", {
+      id: "job-1",
+      technicianId: "supervisor-1",
+      assetIdentifiers: ["SN-001", "SN-NEW"],
+      items: [
+        { id: "item-1", serialNumber: "SN-001", department: "IT" },
+        { id: "item-2", serialNumber: "SN-OLD", department: "HR" },
+      ],
+    });
+
+    const items = JSON.parse(String(adapter.calls[0].init?.body)).items;
+    expect(items).toMatchObject([
+      { id: "item-1", serialNumber: "SN-001" },
+      { serialNumber: "SN-NEW" },
+    ]);
+    expect(items[1]).not.toHaveProperty("id");
+  });
+
+  it("does not reuse old IDs after removing an S/N and adding a replacement", async () => {
+    const adapter = createAdapter({ ok: true });
+    await adapter.api.tasks("update", {
+      id: "job-1",
+      technicianId: "supervisor-1",
+      assetIdentifiers: ["SN-REPLACEMENT"],
+      items: [
+        { id: "item-removed", serialNumber: "SN-REMOVED", department: "IT" },
+      ],
+    });
+
+    const items = JSON.parse(String(adapter.calls[0].init?.body)).items;
+    expect(items).toEqual([{
+      itemName: "รายการงาน",
+      serialNumber: "SN-REPLACEMENT",
+      department: null,
+      assignedUserId: null,
+      assistantUserId: null,
+    }]);
+  });
+
+  it("does not match an S/N to an old item at the same array index", async () => {
+    const adapter = createAdapter({ ok: true });
+    await adapter.api.tasks("update", {
+      id: "job-1",
+      technicianId: "supervisor-1",
+      assetIdentifiers: ["SN-DIFFERENT"],
+      items: [
+        { id: "item-1", serialNumber: "SN-001", department: "IT" },
+      ],
+    });
+
+    const items = JSON.parse(String(adapter.calls[0].init?.body)).items;
+    expect(items[0]).not.toHaveProperty("id");
+  });
+
+  it("prevents duplicate item IDs in reordered and added S/N payloads", async () => {
+    const adapter = createAdapter({ ok: true });
+    await adapter.api.tasks("update", {
+      id: "job-1",
+      technicianId: "supervisor-1",
+      assetIdentifiers: ["SN-002", "SN-NEW", "SN-001"],
+      items: [
+        { id: "item-1", serialNumber: "SN-001", department: "IT" },
+        { id: "item-2", serialNumber: "SN-002", department: "HR" },
+      ],
+    });
+
+    const items = JSON.parse(String(adapter.calls[0].init?.body)).items;
+    const itemIds = items.map((item: { id?: string }) => item.id).filter(Boolean);
+    expect(new Set(itemIds).size).toBe(itemIds.length);
+    expect(items.find((item: { serialNumber: string }) => item.serialNumber === "SN-NEW"))
+      .not.toHaveProperty("id");
+  });
+
+  it("does not clear an assistant when its legacy name has no usable account ID", async () => {
+    const adapter = createAdapter({ ok: true });
+
+    const response = await adapter.api.tasks("update", {
+      id: "job-1",
+      technicianId: "supervisor-1",
+      installationAssistant: "Legacy assistant",
+      detail: "Computer installation",
+      date: "2026-01-01",
+      dueAt: "2026-01-05",
+      assetIdentifiers: [],
+    });
+
+    expect(response.status).toBe(200);
+    expect(JSON.parse(String(adapter.calls[0].init?.body))).not.toHaveProperty("assistantId");
   });
 
   it.each([103, 125])("loads all %i Trash items in API order without duplicates", async (total) => {

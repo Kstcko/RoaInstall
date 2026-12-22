@@ -67,6 +67,7 @@ document.addEventListener('DOMContentLoaded', async () => {
   const displayUser = user => {
     currentUser = user;
     AppAuth.setCurrentUser(user);
+    const isIntern = user.role === 'intern';
 
     const fullName = `${user.firstName || ''} ${user.lastName || ''}`.trim() || 'ผู้ใช้งาน';
     document.getElementById('profileName').textContent = fullName;
@@ -84,7 +85,11 @@ document.addEventListener('DOMContentLoaded', async () => {
     imageInput.hidden = false;
     loginButton.hidden = true;
     logoutButton.hidden = false;
-    editProfileButton.hidden = false;
+    editProfileButton.hidden = isIntern;
+    profilePhotoControl.hidden = isIntern;
+    imageInput.hidden = isIntern;
+    profileForm.hidden = true;
+    passwordForm.hidden = isIntern;
     staffManagementLink.hidden = user.role !== 'admin';
   };
 
@@ -103,6 +108,11 @@ document.addEventListener('DOMContentLoaded', async () => {
       return;
     }
     displayUser(session.user);
+    try {
+      await AppShell.mount();
+    } catch (error) {
+      AppShell.showError(error);
+    }
   } catch (error) {
     if (error && error.status === 401) {
       AppAuth.logout();
@@ -116,6 +126,7 @@ document.addEventListener('DOMContentLoaded', async () => {
   }
 
   editProfileButton.addEventListener('click', () => {
+    if (currentUser?.role === 'intern') return;
     setProfileFormValues();
     profileForm.hidden = false;
     editProfileButton.hidden = true;
@@ -130,6 +141,10 @@ document.addEventListener('DOMContentLoaded', async () => {
 
   profileForm.addEventListener('submit', async event => {
     event.preventDefault();
+    if (currentUser?.role === 'intern') {
+      profileMessage.textContent = 'Intern สามารถดูข้อมูลโปรไฟล์ได้อย่างเดียว';
+      return;
+    }
     if (!profileForm.reportValidity()) return;
     if (!await AppDialogs.confirm('ยืนยันบันทึกข้อมูลโปรไฟล์หรือไม่?', {
       title: 'บันทึกข้อมูลโปรไฟล์',
@@ -159,10 +174,18 @@ document.addEventListener('DOMContentLoaded', async () => {
 
   passwordForm.addEventListener('submit', async event => {
     event.preventDefault();
+    if (currentUser?.role === 'intern') {
+      profileMessage.textContent = 'Intern สามารถดูข้อมูลโปรไฟล์ได้อย่างเดียว';
+      return;
+    }
+    const newPassword = document.getElementById('newPasswordInput').value;
+    if (newPassword && (newPassword.length < 8 || newPassword.length > 16)) {
+      profileMessage.textContent = 'รหัสผ่านต้องมีความยาว 8–16 ตัวอักษร';
+      return;
+    }
     if (!passwordForm.reportValidity()) return;
 
     const currentPassword = document.getElementById('currentPasswordInput').value;
-    const newPassword = document.getElementById('newPasswordInput').value;
     const confirmPassword = document.getElementById('confirmPasswordInput').value;
     if (newPassword !== confirmPassword) {
       profileMessage.textContent = 'รหัสผ่านใหม่และการยืนยันไม่ตรงกัน';
@@ -196,6 +219,10 @@ document.addEventListener('DOMContentLoaded', async () => {
   };
 
   document.getElementById('profileImageInput').addEventListener('change', async event => {
+    if (currentUser?.role === 'intern') {
+      event.target.value = '';
+      return;
+    }
     const file = event.target.files[0];
     if (!file) return;
 

@@ -22,6 +22,8 @@ vi.mock("@/lib/auth", () => ({ getCurrentUser: mocks.getCurrentUser }));
 vi.mock("@/lib/db", () => ({ getDatabase: mocks.getDatabase }));
 vi.mock("server-only", () => ({}));
 vi.mock("@/lib/permissions", () => ({
+  ASSIGNABLE_ASSISTANT_ROLE_CODES: ["head_technician", "technician", "intern"],
+  ASSIGNABLE_ROLE_CODES: ["head_technician", "technician"],
   requirePermission: mocks.requirePermission,
 }));
 vi.mock("@/lib/audit", () => ({ writeAuditLog: mocks.writeAuditLog }));
@@ -96,7 +98,7 @@ describe("PUT /api/jobs/[jobId]/items duplicate IDs", () => {
   it("matches existing item and assignee IDs when casing differs", async () => {
     const itemId = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
 
-    mocks.connection.execute.mockImplementation(async (query: string) => {
+    mocks.connection.execute.mockImplementation(async (query: string, values?: unknown[]) => {
       if (query.includes("SELECT id,status FROM install_jobs")) {
         return [[{ id: jobId, status: "progress" }], []];
       }
@@ -108,8 +110,18 @@ describe("PUT /api/jobs/[jobId]/items duplicate IDs", () => {
           assistantUserId: null,
         }], []];
       }
-      if (query.includes("SELECT u.id FROM users")) {
-        return [[{ id: actorId }], []];
+      if (query.includes("FROM users WHERE id=? FOR UPDATE")) {
+        return [[{
+          id: String(values?.[0] ?? actorId),
+          displayName: "Technician",
+          isActive: 1,
+          suspendedAt: null,
+          deletedAt: null,
+          roleId: "technician-role",
+        }], []];
+      }
+      if (query.includes("FROM roles WHERE id=? FOR UPDATE")) {
+        return [[{ id: "technician-role", code: "technician", isActive: 1 }], []];
       }
       return [[], []];
     });
@@ -174,7 +186,35 @@ describe("PUT /api/jobs/[jobId]/items duplicate IDs", () => {
     expect(mocks.execute.mock.calls[0][0]).not.toContain("ia.assistant_assignee_id=?");
   });
 
-  it("removes assignment records and logs through the shared helper before soft-deleting an item", async () => {
+  it.each(["technician", "intern", "user"])(
+    "blocks %s from deleting an S/N with an assignment",
+    async (role) => {
+      const itemId = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
+      mocks.getCurrentUser.mockResolvedValue({ id: actorId, role });
+      mocks.connection.execute.mockImplementation(async (query: string, values?: unknown[]) => {
+        if (query.includes("SELECT id,status FROM install_jobs")) return [[{ id: jobId, status: "progress" }], []];
+        if (query.includes("SELECT i.id,i.item_name AS itemName,i.serial_number AS serialNumber")) {
+          return [[{
+            id: itemId,
+            serialNumber: "SN-001",
+            assignedUserId: "33333333-3333-4333-8333-333333333333",
+            assistantUserId: null,
+          }], []];
+        }
+        return [{ affectedRows: 1 }, []];
+      });
+      const { PUT } = await import("@/app/api/jobs/[jobId]/items/route");
+
+      const response = await PUT(createRequest([]), { params: Promise.resolve({ jobId }) });
+
+      expect(response.status).toBe(403);
+      expect(mocks.connection.commit).not.toHaveBeenCalled();
+      expect(vi.mocked(saveItemAssignment)).not.toHaveBeenCalled();
+    },
+  );
+
+  it("blocks Head Technician from soft-deleting an assigned S/N", async () => {
+    mocks.getCurrentUser.mockResolvedValue({ id: actorId, role: "head_technician" });
     const itemId = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
     mocks.connection.execute.mockImplementation(async (query: string) => {
       if (query.includes("SELECT id,status FROM install_jobs")) return [[{ id: jobId, status: "progress" }], []];
@@ -192,21 +232,107 @@ describe("PUT /api/jobs/[jobId]/items duplicate IDs", () => {
 
     const response = await PUT(createRequest([]), { params: Promise.resolve({ jobId }) });
 
+    expect(response.status).toBe(403);
+    expect(vi.mocked(saveItemAssignment)).not.toHaveBeenCalled();
+    expect(mocks.connection.commit).not.toHaveBeenCalled();
+  });
+
+  it("allows Head Technician to cancel Main and Assistant assignments with removed history", async () => {
+    const itemId = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
+    mocks.getCurrentUser.mockResolvedValue({ id: actorId, role: "head_technician" });
+    mocks.connection.execute.mockImplementation(async (query: string) => {
+      if (query.includes("SELECT id,status FROM install_jobs")) return [[{ id: jobId, status: "progress" }], []];
+      if (query.includes("SELECT i.id,i.item_name AS itemName,i.serial_number AS serialNumber")) {
+        return [[{
+          id: itemId,
+          itemName: "Device A",
+          serialNumber: "SN-001",
+          department: null,
+          assignedUserId: "33333333-3333-4333-8333-333333333333",
+          assistantUserId: "44444444-4444-4444-8444-444444444444",
+        }], []];
+      }
+      return [{ affectedRows: 1 }, []];
+    });
+    const { PUT } = await import("@/app/api/jobs/[jobId]/items/route");
+
+    const response = await PUT(createRequest([{
+      id: itemId,
+      itemName: "Device A",
+      serialNumber: "SN-001",
+      department: null,
+      assignedUserId: null,
+      assistantUserId: null,
+    }]), { params: Promise.resolve({ jobId }) });
+
     expect(response.status).toBe(200);
-    expect(vi.mocked(saveItemAssignment).mock.calls.map((call) => call.slice(1))).toEqual([[
+    expect(vi.mocked(saveItemAssignment)).toHaveBeenCalledWith(
+      expect.anything(),
       itemId,
       "SN-001",
       { mainAssigneeId: null, assistantAssigneeId: null },
       actorId,
-    ]]);
-    expect(mocks.connection.execute).toHaveBeenCalledWith(
-      expect.stringContaining("deletion_source='item'"),
-      expect.any(Array),
     );
-    expect(mocks.connection.commit).toHaveBeenCalledOnce();
   });
 
+  it.each(["admin", "store"])(
+    "allows %s to delete an S/N with no assignment",
+    async (role) => {
+      const itemId = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
+      mocks.getCurrentUser.mockResolvedValue({ id: actorId, role });
+      mocks.connection.execute.mockImplementation(async (query: string) => {
+        if (query.includes("SELECT id,status FROM install_jobs")) return [[{ id: jobId, status: "progress" }], []];
+        if (query.includes("SELECT i.id,i.item_name AS itemName,i.serial_number AS serialNumber")) {
+          return [[{
+            id: itemId,
+            itemName: "Device A",
+            serialNumber: "SN-001",
+            department: null,
+            assignedUserId: null,
+            assistantUserId: null,
+          }], []];
+        }
+        return [{ affectedRows: 1 }, []];
+      });
+      const { PUT } = await import("@/app/api/jobs/[jobId]/items/route");
+
+      const response = await PUT(createRequest([]), { params: Promise.resolve({ jobId }) });
+
+      expect(response.status).toBe(200);
+      expect(vi.mocked(saveItemAssignment)).not.toHaveBeenCalled();
+    },
+  );
+
+  it.each(["admin", "store"])(
+    "tells %s to cancel assignments through Head Technician before deleting",
+    async (role) => {
+      const itemId = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
+      mocks.getCurrentUser.mockResolvedValue({ id: actorId, role });
+      mocks.connection.execute.mockImplementation(async (query: string) => {
+        if (query.includes("SELECT id,status FROM install_jobs")) return [[{ id: jobId, status: "progress" }], []];
+        if (query.includes("SELECT i.id,i.item_name AS itemName,i.serial_number AS serialNumber")) {
+          return [[{
+            id: itemId,
+            serialNumber: "SN-001",
+            assignedUserId: "33333333-3333-4333-8333-333333333333",
+            assistantUserId: "44444444-4444-4444-8444-444444444444",
+          }], []];
+        }
+        return [{ affectedRows: 1 }, []];
+      });
+      const { PUT } = await import("@/app/api/jobs/[jobId]/items/route");
+
+      const response = await PUT(createRequest([]), { params: Promise.resolve({ jobId }) });
+      const body = await response.json();
+
+      expect(response.status).toBe(409);
+      expect(body.error).toContain("Head Technician");
+      expect(vi.mocked(saveItemAssignment)).not.toHaveBeenCalled();
+    },
+  );
+
   it("allows deleting one of multiple active S/N on a Done SO and uses row locks", async () => {
+    mocks.getCurrentUser.mockResolvedValue({ id: actorId, role: "admin" });
     const retainedItemId = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
     const deletedItemId = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb";
     mocks.connection.execute.mockImplementation(async (query: string) => {
@@ -215,8 +341,8 @@ describe("PUT /api/jobs/[jobId]/items duplicate IDs", () => {
       }
       if (query.includes("SELECT i.id,i.item_name AS itemName,i.serial_number AS serialNumber")) {
         return [[
-          { id: retainedItemId, serialNumber: "SN-001", status: "done", assignedUserId: actorId, assistantUserId: null },
-          { id: deletedItemId, serialNumber: "SN-002", status: "done", assignedUserId: actorId, assistantUserId: null },
+          { id: retainedItemId, itemName: "Device A", serialNumber: "SN-001", department: null, status: "done", assignedUserId: null, assistantUserId: null },
+          { id: deletedItemId, itemName: "Device B", serialNumber: "SN-002", department: null, status: "done", assignedUserId: null, assistantUserId: null },
         ], []];
       }
       if (query.includes("SELECT id,status FROM install_job_items")) {
@@ -227,7 +353,7 @@ describe("PUT /api/jobs/[jobId]/items duplicate IDs", () => {
     const { PUT } = await import("@/app/api/jobs/[jobId]/items/route");
 
     const response = await PUT(createRequest([
-      { id: retainedItemId, itemName: "Device A", serialNumber: "SN-001", assignedUserId: actorId },
+      { id: retainedItemId, itemName: "Device A", serialNumber: "SN-001", assignedUserId: null },
     ]), { params: Promise.resolve({ jobId }) });
 
     expect(response.status).toBe(200);
@@ -243,6 +369,7 @@ describe("PUT /api/jobs/[jobId]/items duplicate IDs", () => {
   });
 
   it("rejects deleting the last active S/N of a Done SO and rolls back", async () => {
+    mocks.getCurrentUser.mockResolvedValue({ id: actorId, role: "head_technician" });
     const itemId = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
     mocks.connection.execute.mockImplementation(async (query: string) => {
       if (query.includes("SELECT id,status FROM install_jobs")) {
@@ -368,13 +495,14 @@ describe("PUT /api/jobs/[jobId]/items duplicate IDs", () => {
   });
 
   it("rolls back S/N deletion when writing the audit log fails", async () => {
+    mocks.getCurrentUser.mockResolvedValue({ id: actorId, role: "admin" });
     const itemId = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
     mocks.connection.execute.mockImplementation(async (query: string) => {
       if (query.includes("SELECT id,status FROM install_jobs")) {
         return [[{ id: jobId, status: "progress" }], []];
       }
       if (query.includes("SELECT i.id,i.item_name AS itemName,i.serial_number AS serialNumber")) {
-        return [[{ id: itemId, serialNumber: "SN-001", assignedUserId: actorId, assistantUserId: null }], []];
+        return [[{ id: itemId, serialNumber: "SN-001", assignedUserId: null, assistantUserId: null }], []];
       }
       return [{ affectedRows: 1 }, []];
     });
@@ -433,7 +561,7 @@ describe("PUT /api/jobs/[jobId]/items duplicate IDs", () => {
     mocks.getConnection.mockResolvedValue(mocks.connection);
     mocks.requirePermission.mockResolvedValue(undefined);
     mocks.validateCsrfToken.mockResolvedValue(true);
-    mocks.connection.execute.mockImplementation(async (query: string) => {
+    mocks.connection.execute.mockImplementation(async (query: string, values?: unknown[]) => {
       if (query.includes("SELECT id,status FROM install_jobs")) return [[{ id: jobId, status: "progress" }], []];
       if (query.includes("SELECT i.id,i.item_name AS itemName,i.serial_number AS serialNumber")) {
         return [[{
@@ -444,6 +572,19 @@ describe("PUT /api/jobs/[jobId]/items duplicate IDs", () => {
           assignedUserId: "33333333-3333-4333-8333-333333333333",
           assistantUserId: null,
         }], []];
+      }
+      if (query.includes("FROM users WHERE id=? FOR UPDATE")) {
+        return [[{
+          id: String(values?.[0] ?? actorId),
+          displayName: "Technician",
+          isActive: 1,
+          suspendedAt: null,
+          deletedAt: null,
+          roleId: "technician-role",
+        }], []];
+      }
+      if (query.includes("FROM roles WHERE id=? FOR UPDATE")) {
+        return [[{ id: "technician-role", code: "technician", isActive: 1 }], []];
       }
       return [{ affectedRows: 1 }, []];
     });
@@ -464,6 +605,54 @@ describe("PUT /api/jobs/[jobId]/items duplicate IDs", () => {
       expect.stringContaining("UPDATE install_job_items SET item_name"),
       expect.any(Array),
     );
+    const userLockIndex = mocks.connection.execute.mock.calls.findIndex(
+      ([query]) => typeof query === "string" && query.includes("FROM users WHERE id=? FOR UPDATE"),
+    );
+    const jobLockIndex = mocks.connection.execute.mock.calls.findIndex(
+      ([query]) => typeof query === "string" && query.includes("SELECT id,status FROM install_jobs"),
+    );
+    expect(userLockIndex).toBeLessThan(jobLockIndex);
     expect(mocks.connection.commit).toHaveBeenCalledOnce();
   });
+
+  it.each(["admin", "store", "user"])(
+    "denies %s from changing Main/Assistant assignments even with permission grants",
+    async (role) => {
+      const itemId = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
+      mocks.getCurrentUser.mockResolvedValue({ id: actorId, role });
+      mocks.connection.execute.mockImplementation(async (query: string) => {
+        if (query.includes("SELECT id,status FROM install_jobs")) return [[{ id: jobId, status: "progress" }], []];
+        if (query.includes("SELECT i.id,i.item_name AS itemName,i.serial_number AS serialNumber")) {
+          return [[{
+            id: itemId,
+            itemName: "Device A",
+            serialNumber: "SN-001",
+            department: "Ops",
+            assignedUserId: "33333333-3333-4333-8333-333333333333",
+            assistantUserId: null,
+          }], []];
+        }
+        return [{ affectedRows: 1 }, []];
+      });
+      const { PUT } = await import("@/app/api/jobs/[jobId]/items/route");
+
+      const response = await PUT(createRequest([
+        {
+          id: itemId,
+          itemName: "Device A",
+          serialNumber: "SN-001",
+          department: "Ops",
+          assignedUserId: actorId,
+        },
+      ]), { params: Promise.resolve({ jobId }) });
+
+      expect(response.status).toBe(403);
+      expect(mocks.connection.rollback).toHaveBeenCalledOnce();
+      expect(mocks.connection.commit).not.toHaveBeenCalled();
+      expect(mocks.connection.execute).not.toHaveBeenCalledWith(
+        expect.stringContaining("INSERT INTO item_assignments"),
+        expect.any(Array),
+      );
+    },
+  );
 });

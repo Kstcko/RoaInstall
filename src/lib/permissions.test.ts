@@ -6,10 +6,12 @@ const mocks = vi.hoisted(() => ({ execute: vi.fn() }));
 vi.mock("@/lib/db", () => ({ getDatabase: () => ({ execute: mocks.execute }) }));
 
 import {
+  ASSIGNABLE_ASSISTANT_ROLE_CODES,
   ASSIGNABLE_ROLE_CODES,
   canAssignSupervisor,
   getUserPermissions,
   hasPermission,
+  isAssignableAssistantRoleCode,
   isAssignableRoleCode,
   isPermissionAllowedForRole,
   isPermissionOverrideAllowedForRole,
@@ -25,6 +27,21 @@ beforeEach(() => {
 
 describe("resolvePermissions", () => {
   const internWritePermissions: PermissionCode[] = [
+    "jobs.create",
+    "jobs.update",
+    "jobs.delete",
+    "jobs.change_status",
+    "jobs.assign_supervisor",
+    "trash.restore",
+    "trash.permanent_delete",
+    "users.manage",
+    "progress.create",
+    "progress.update",
+    "progress.delete",
+    "progress.restore",
+    "progress.change_status",
+  ];
+  const userWritePermissions: PermissionCode[] = [
     "jobs.create",
     "jobs.update",
     "jobs.delete",
@@ -68,21 +85,12 @@ describe("resolvePermissions", () => {
     ])).toEqual([]);
   });
 
-  it("keeps every defined permission available to administrators", () => {
+  it("preserves administrator system permissions while hard-denying technical operations", () => {
     const permissions = [
       { role: "admin", code: "users.manage" as PermissionCode, allowed: 0, overrideAllowed: 0 },
       { role: "admin", code: "jobs.view" as PermissionCode, allowed: null, overrideAllowed: 0 },
     ];
-    expect(resolvePermissions("admin", permissions)).toEqual([
-      "progress.view",
-      "progress.create",
-      "progress.update",
-      "progress.delete",
-      "progress.restore",
-      "progress.change_status",
-      "users.manage",
-      "jobs.view",
-    ]);
+    expect(resolvePermissions("admin", permissions)).toEqual(["progress.view", "users.manage", "jobs.view"]);
   });
 
   it("applies server-enforced role policies while preserving legacy user grants", () => {
@@ -111,7 +119,10 @@ describe("resolvePermissions", () => {
       "progress.view",
       "progress.create",
       "progress.update",
+      "progress.delete",
+      "progress.restore",
       "progress.change_status",
+      "jobs.change_status",
       "jobs.view",
     ]);
 
@@ -133,31 +144,29 @@ describe("resolvePermissions", () => {
     expect(resolvePermissions("user", [
       { role: "user", code: "jobs.change_status", allowed: 1 },
       { role: "user", code: "jobs.view", allowed: 1 },
-    ])).toEqual(["jobs.change_status", "jobs.view"]);
+    ])).toEqual(["jobs.view"]);
   });
 
   it("does not allow unsupported or restricted roles to receive permissions", () => {
     expect(isPermissionAllowedForRole("unknown", "jobs.view")).toBe(false);
     expect(isPermissionAllowedForRole("intern", "jobs.update")).toBe(false);
     expect(isPermissionAllowedForRole("intern", "progress.restore")).toBe(false);
-    expect(isPermissionAllowedForRole("technician", "jobs.change_status")).toBe(false);
-    expect(isPermissionAllowedForRole("technician", "progress.delete")).toBe(false);
-    expect(isPermissionAllowedForRole("technician", "progress.restore")).toBe(false);
+    expect(isPermissionAllowedForRole("technician", "jobs.change_status")).toBe(true);
+    expect(isPermissionAllowedForRole("technician", "progress.delete")).toBe(true);
+    expect(isPermissionAllowedForRole("technician", "progress.restore")).toBe(true);
     expect(isPermissionAllowedForRole("head_technician", "trash.view")).toBe(false);
     expect(isPermissionAllowedForRole("store", "trash.restore")).toBe(true);
   });
 
   it("defaults Progress permissions only for roles allowed by the confirmed policy", () => {
-    expect(resolvePermissions("admin", [])).toEqual([
-      "progress.view", "progress.create", "progress.update",
-      "progress.delete", "progress.restore", "progress.change_status",
-    ]);
+    expect(resolvePermissions("admin", [])).toEqual(["progress.view"]);
     expect(resolvePermissions("head_technician", [])).toEqual([
       "progress.view", "progress.create", "progress.update",
       "progress.delete", "progress.restore", "progress.change_status",
     ]);
     expect(resolvePermissions("technician", [])).toEqual([
-      "progress.view", "progress.create", "progress.update", "progress.change_status",
+      "progress.view", "progress.create", "progress.update",
+      "progress.delete", "progress.restore", "progress.change_status", "jobs.change_status",
     ]);
     expect(resolvePermissions("intern", [])).toEqual(["progress.view"]);
     expect(resolvePermissions("store", [])).toEqual([]);
@@ -172,7 +181,26 @@ describe("resolvePermissions", () => {
     ])).toEqual(["jobs.update"]);
   });
 
-  it("allows Technician Progress Delete/Restore overrides but not machine or SO/SN status writes", () => {
+  it.each(userWritePermissions)(
+    "hard-denies User write permission %s with Role Grant and User Allow",
+    (code) => {
+      expect(resolvePermissions("user", [
+        { role: "user", code, allowed: 1, overrideAllowed: 1 },
+      ])).not.toContain(code);
+      expect(isPermissionAllowedForRole("user", code)).toBe(false);
+      expect(isPermissionOverrideAllowedForRole("user", code)).toBe(false);
+    },
+  );
+
+  it("preserves User read permissions", () => {
+    expect(resolvePermissions("user", [
+      { role: "user", code: "dashboard.view", allowed: 1 },
+      { role: "user", code: "jobs.view", allowed: 1 },
+      { role: "user", code: "progress.view", allowed: 1 },
+    ])).toEqual(["dashboard.view", "jobs.view", "progress.view"]);
+  });
+
+  it("allows Technician status and Progress operations but not SO/item detail edits", () => {
     expect(resolvePermissions("technician", [
       { role: "technician", code: "progress.delete", allowed: 0, overrideAllowed: 1 },
       { role: "technician", code: "progress.restore", allowed: 0, overrideAllowed: 1 },
@@ -182,12 +210,13 @@ describe("resolvePermissions", () => {
       "progress.view",
       "progress.create",
       "progress.update",
-      "progress.change_status",
       "progress.delete",
       "progress.restore",
+      "progress.change_status",
+      "jobs.change_status",
     ]);
     expect(isPermissionOverrideAllowedForRole("technician", "jobs.update")).toBe(false);
-    expect(isPermissionOverrideAllowedForRole("technician", "jobs.change_status")).toBe(false);
+    expect(isPermissionOverrideAllowedForRole("technician", "jobs.change_status")).toBe(true);
     expect(isPermissionOverrideAllowedForRole("technician", "progress.delete")).toBe(true);
     expect(isPermissionOverrideAllowedForRole("technician", "progress.restore")).toBe(true);
     expect(isPermissionOverrideAllowedForRole("intern", "jobs.update")).toBe(false);
@@ -239,6 +268,33 @@ describe("resolvePermissions", () => {
     ])).toEqual(["progress.view"]);
   });
 
+  it.each(["admin", "store", "user"] as const)(
+    "hard-denies %s technical operations despite Role Grants and User Allows",
+    (role) => {
+      const deniedPermissions: PermissionCode[] = [
+        "jobs.change_status",
+        "jobs.assign_supervisor",
+        "progress.create",
+        "progress.update",
+        "progress.delete",
+        "progress.restore",
+        "progress.change_status",
+      ];
+      const rows = deniedPermissions.map((code) => ({
+        role,
+        code,
+        allowed: 1,
+        overrideAllowed: 1,
+      }));
+
+      expect(resolvePermissions(role, rows)).toEqual(role === "admin" ? ["progress.view"] : []);
+      for (const code of deniedPermissions) {
+        expect(isPermissionAllowedForRole(role, code)).toBe(false);
+        expect(isPermissionOverrideAllowedForRole(role, code)).toBe(false);
+      }
+    },
+  );
+
   it.each([
     { source: "role grant", allowed: 1, overrideAllowed: null },
     { source: "User Allow", allowed: 0, overrideAllowed: 1 },
@@ -267,16 +323,48 @@ describe("resolvePermissions", () => {
     expect(isPermissionAllowedForRole("intern", "trash.view")).toBe(false);
   });
 
-  it("restricts item assignees to technicians and legacy users", () => {
-    expect(ASSIGNABLE_ROLE_CODES).toEqual(["technician", "user"]);
+  it("keeps Main and Assistant role allowlists distinct", () => {
+    expect(ASSIGNABLE_ROLE_CODES).toEqual(["head_technician", "technician"]);
+    expect(ASSIGNABLE_ASSISTANT_ROLE_CODES).toEqual(["head_technician", "technician", "intern"]);
+    expect(isAssignableRoleCode("head_technician")).toBe(true);
     expect(isAssignableRoleCode("technician")).toBe(true);
-    expect(isAssignableRoleCode("user")).toBe(true);
     expect(isAssignableRoleCode("intern")).toBe(false);
+    expect(isAssignableAssistantRoleCode("head_technician")).toBe(true);
+    expect(isAssignableAssistantRoleCode("technician")).toBe(true);
+    expect(isAssignableAssistantRoleCode("intern")).toBe(true);
+    expect(isAssignableAssistantRoleCode("admin")).toBe(false);
+    expect(isAssignableAssistantRoleCode("store")).toBe(false);
+    expect(isAssignableAssistantRoleCode("user")).toBe(false);
+    expect(isAssignableRoleCode("admin")).toBe(false);
     expect(isAssignableRoleCode("store")).toBe(false);
+    expect(isAssignableRoleCode("intern")).toBe(false);
+    expect(isAssignableRoleCode("user")).toBe(false);
   });
 });
 
 describe("hasPermission", () => {
+  it.each([
+    "jobs.create",
+    "jobs.update",
+    "jobs.delete",
+    "jobs.change_status",
+    "jobs.assign_supervisor",
+    "trash.restore",
+    "trash.permanent_delete",
+    "users.manage",
+    "progress.create",
+    "progress.update",
+    "progress.delete",
+    "progress.restore",
+    "progress.change_status",
+  ] as PermissionCode[])("ignores User grants and overrides for %s", async (permission) => {
+    mocks.execute.mockResolvedValueOnce([[
+      { role: "user", allowed: 1, overrideAllowed: 1 },
+    ], []]);
+
+    await expect(hasPermission("user-id", permission)).resolves.toBe(false);
+  });
+
   it("keeps effective permissions consistent when a known permission is missing from the catalog", async () => {
     mocks.execute
       .mockResolvedValueOnce([[
@@ -345,9 +433,9 @@ describe("hasPermission", () => {
     ]);
   });
 
-  it("denies Technician SO/SN status writes even when a role grant is returned", async () => {
+  it("allows Technician item-status permission while SO status remains route-restricted", async () => {
     mocks.execute.mockResolvedValueOnce([[{ role: "technician", allowed: 1 }], []]);
-    await expect(hasPermission("user-id", "jobs.change_status")).resolves.toBe(false);
+    await expect(hasPermission("user-id", "jobs.change_status")).resolves.toBe(true);
 
     mocks.execute.mockResolvedValueOnce([[{ role: "intern", allowed: 1 }], []]);
     await expect(hasPermission("user-id", "jobs.change_status")).resolves.toBe(false);
@@ -358,13 +446,13 @@ describe("hasPermission", () => {
     await expect(hasPermission("user-id", "progress.create")).resolves.toBe(true);
 
     mocks.execute.mockResolvedValueOnce([[{ role: "technician", allowed: 1 }], []]);
-    await expect(hasPermission("user-id", "progress.delete")).resolves.toBe(false);
+    await expect(hasPermission("user-id", "progress.delete")).resolves.toBe(true);
 
     mocks.execute.mockResolvedValueOnce([[{ role: "intern", allowed: 1 }], []]);
     await expect(hasPermission("user-id", "progress.change_status")).resolves.toBe(false);
 
     mocks.execute.mockResolvedValueOnce([[{ role: "store", allowed: 1 }], []]);
-    await expect(hasPermission("user-id", "progress.create")).resolves.toBe(true);
+    await expect(hasPermission("user-id", "progress.create")).resolves.toBe(false);
 
     mocks.execute.mockResolvedValueOnce([[{ role: "user", allowed: 0 }], []]);
     await expect(hasPermission("user-id", "progress.create")).resolves.toBe(false);
@@ -391,7 +479,7 @@ describe("hasPermission", () => {
     await expect(hasPermission("user-id", "progress.create")).resolves.toBe(false);
   });
 
-  it("allows Store User Allow to supersede the role-specific supervisor deny consistently", async () => {
+  it("hard-denies Store assignment even when User Allow is returned", async () => {
     mocks.execute
       .mockResolvedValueOnce([[
         { role: "store", code: "jobs.assign_supervisor", allowed: 0, overrideAllowed: 1 },
@@ -403,8 +491,8 @@ describe("hasPermission", () => {
     const effectivePermissions = await getUserPermissions("user-id");
     const allowed = await hasPermission("user-id", "jobs.assign_supervisor");
 
-    expect(effectivePermissions).toContain("jobs.assign_supervisor");
-    expect(allowed).toBe(true);
+    expect(effectivePermissions).not.toContain("jobs.assign_supervisor");
+    expect(allowed).toBe(false);
     expect(allowed).toBe(effectivePermissions.includes("jobs.assign_supervisor"));
   });
 

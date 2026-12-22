@@ -112,7 +112,7 @@ describe("POST /api/auth/login", () => {
     ]);
   });
 
-  it("uses one shared fallback bucket for unknown accounts without a trusted IP", async () => {
+  it("uses identifier-specific fallback buckets for unknown accounts without a trusted IP", async () => {
     const { POST } = await import("@/app/api/auth/login/route");
     for (const username of ["unknown-one", "unknown-two"]) {
       await POST(new Request("http://localhost/api/auth/login", {
@@ -124,8 +124,8 @@ describe("POST /api/auth/login", () => {
 
     const limitKeys = vi.mocked(runLoginAttempt).mock.calls.map(([limits]) => limits.map(limit => limit.key));
     expect(limitKeys).toEqual([
-      ["login-unknown:shared"],
-      ["login-unknown:shared"],
+      ["login-unknown:unknown-one"],
+      ["login-unknown:unknown-two"],
     ]);
   });
 
@@ -206,10 +206,16 @@ describe("POST /api/auth/login", () => {
     expect(response.status).toBe(200);
     expect(runLoginAttempt).toHaveBeenCalledWith(
       expect.arrayContaining([
-        expect.objectContaining({ maxAttempts: 5, clearOnSuccess: true }),
-        expect.objectContaining({ maxAttempts: 20 }),
+        expect.objectContaining({ maxAttempts: 5, clearOnSuccess: true, scope: "email" }),
+        expect.objectContaining({ maxAttempts: 20, scope: "ip" }),
       ]),
       expect.any(Function),
+      {
+        emailAttempted: "user1",
+        userId: "user1",
+        ipAddress: "203.0.113.8",
+        userAgent: null,
+      },
     );
   });
 

@@ -40,21 +40,6 @@ export async function GET() {
       : `AND (j.supervisor_id=? OR COALESCE(ia.main_assignee_id,i.assigned_user_id)=?
           OR ia.assistant_assignee_id=? OR rs.submitted_by=?)`;
     const scopeValues = user.role === "admin" ? [] : [user.id, user.id, user.id, user.id];
-    const [eligibleRows] = await db.execute(
-      `SELECT i.id AS itemId,j.id AS jobId,j.job_number AS jobNumber,j.job_name AS jobName,
-        i.serial_number AS serialNumber,i.item_name AS itemName,j.supervisor_id AS supervisorId,
-        supervisor.display_name AS supervisor,rs.id AS reportSessionId,rs.form_url AS formUrl,
-        rs.status AS reportStatus
-       FROM install_job_items i JOIN install_jobs j ON j.id=i.job_id
-       LEFT JOIN item_assignments ia ON ia.item_id=i.id
-       LEFT JOIN users supervisor ON supervisor.id=j.supervisor_id
-       LEFT JOIN report_sessions rs ON rs.item_id=i.id
-       WHERE i.deleted_at IS NULL AND j.deleted_at IS NULL
-         AND i.status='done' AND j.status='done'
-         AND (rs.id IS NULL OR rs.status='pending') ${scope}
-       ORDER BY j.updated_at DESC,i.serial_number ASC LIMIT 200`,
-      scopeValues,
-    );
     const [reportRows] = await db.execute(
       `SELECT rs.id,rs.item_id AS itemId,rs.form_url AS formUrl,
         rs.response_reference AS responseReference,rs.status,rs.submitted_at AS submittedAt,
@@ -68,7 +53,7 @@ export async function GET() {
        ORDER BY rs.updated_at DESC LIMIT 100`,
       scopeValues,
     );
-    return NextResponse.json({ eligibleItems: eligibleRows, reports: reportRows });
+    return NextResponse.json({ reports: reportRows });
   } catch (error) {
     return apiFailure(error);
   }
@@ -98,8 +83,8 @@ export async function POST(request: Request) {
     await connection.beginTransaction();
     const [items] = await connection.execute(
       `SELECT i.serial_number AS serialNumber,i.item_name AS itemName,j.job_number AS jobNumber,
-        j.supervisor_id AS supervisorId,
-        i.status AS itemStatus,j.status AS jobStatus,j.deleted_at AS jobDeletedAt,
+        j.supervisor_id AS supervisorId,i.status AS itemStatus,j.status AS jobStatus,
+        j.deleted_at AS jobDeletedAt,
         COALESCE(ia.main_assignee_id,i.assigned_user_id) AS mainAssigneeId,
         ia.assistant_assignee_id AS assistantAssigneeId
        FROM install_job_items i JOIN install_jobs j ON j.id=i.job_id
@@ -130,7 +115,6 @@ export async function POST(request: Request) {
       await connection.rollback();
       return NextResponse.json({ error: "รายงานได้เฉพาะ S/N ที่มอบหมายให้บัญชีของคุณ" }, { status: 403 });
     }
-
     const [existingRows] = await connection.execute(
       "SELECT id,status FROM report_sessions WHERE item_id=? FOR UPDATE",
       [itemId],

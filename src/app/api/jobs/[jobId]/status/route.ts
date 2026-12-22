@@ -43,8 +43,8 @@ export async function PATCH(request: Request, context: { params: Promise<{ jobId
   try {
     const user = await getCurrentUser();
     if (!user) return NextResponse.json({ error: "กรุณาเข้าสู่ระบบ" }, { status: 401 });
-    if (user.role === "technician") {
-      return NextResponse.json({ error: "Technician ไม่สามารถเปลี่ยนสถานะ SO ได้" }, { status: 403 });
+    if (user.role !== "head_technician") {
+      return NextResponse.json({ error: "เฉพาะ Head Technician เท่านั้นที่เปลี่ยนสถานะ SO ได้" }, { status: 403 });
     }
     await requirePermission(user.id, "jobs.change_status");
     const { jobId } = await context.params;
@@ -77,10 +77,10 @@ export async function PATCH(request: Request, context: { params: Promise<{ jobId
       const current = (rows as { status: string; createdBy: string; supervisorId: string; jobNumber: string }[])[0];
       if (!current) { await connection.rollback(); return NextResponse.json({ error: "ไม่พบงาน" }, { status: 404 }); }
       const [itemRows] = await connection.execute(
-        `SELECT i.id,i.status,
-          COALESCE(ia.main_assignee_id,i.assigned_user_id) AS mainAssigneeId,
+        `SELECT i.id,i.status,COALESCE(ia.main_assignee_id,i.assigned_user_id) AS mainAssigneeId,
           ia.assistant_assignee_id AS assistantAssigneeId
-         FROM install_job_items i LEFT JOIN item_assignments ia ON ia.item_id=i.id
+         FROM install_job_items i
+         LEFT JOIN item_assignments ia ON ia.item_id=i.id
          WHERE i.job_id=? AND i.deleted_at IS NULL
          ORDER BY i.id FOR UPDATE`,
         [jobId],
@@ -91,14 +91,6 @@ export async function PATCH(request: Request, context: { params: Promise<{ jobId
         mainAssigneeId: string | null;
         assistantAssigneeId: string | null;
       }[];
-      const assignedToJob = current.supervisorId?.toLowerCase() === user.id.toLowerCase() ||
-        items.some((item) => [item.mainAssigneeId, item.assistantAssigneeId]
-          .some((assigneeId) => assigneeId?.toLowerCase() === user.id.toLowerCase()));
-      if (!["admin", "head_technician", "store", "technician"].includes(user.role) ||
-          (user.role === "technician" && !assignedToJob)) {
-        await connection.rollback();
-        return NextResponse.json({ error: "ไม่มีสิทธิ์เปลี่ยนสถานะงานนี้" }, { status: 403 });
-      }
       const allowedTransition = current.status === next || (current.status === "waiting" && next === "progress") || (current.status === "progress" && next === "done");
       if (!allowedTransition) { await connection.rollback(); return NextResponse.json({ error: "ไม่อนุญาตให้ย้อนสถานะงาน" }, { status: 409 }); }
       if (next === "done" &&

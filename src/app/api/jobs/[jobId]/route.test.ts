@@ -23,7 +23,8 @@ vi.mock("@/lib/auth", () => ({ getCurrentUser: mocks.getCurrentUser }));
 vi.mock("@/lib/db", () => ({ getDatabase: mocks.getDatabase }));
 vi.mock("server-only", () => ({}));
 vi.mock("@/lib/permissions", () => ({
-  ASSIGNABLE_ROLE_CODES: ["technician", "user"],
+  ASSIGNABLE_ASSISTANT_ROLE_CODES: ["head_technician", "technician", "intern"],
+  ASSIGNABLE_ROLE_CODES: ["head_technician", "technician"],
   requirePermission: mocks.requirePermission,
   canAssignSupervisor: mocks.canAssignSupervisor,
 }));
@@ -43,6 +44,7 @@ const jobId = "11111111-1111-4111-8111-111111111111";
 const itemId = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
 const assigneeId = "33333333-3333-4333-8333-333333333333";
 const supervisorId = "44444444-4444-4444-8444-444444444444";
+const internId = "55555555-5555-4555-8555-555555555555";
 
 function createRequest(body: Record<string, unknown>) {
   return new Request(`http://localhost/api/jobs/${jobId}`, {
@@ -99,6 +101,31 @@ describe("PATCH /api/jobs/[jobId] UUID normalization", () => {
     mocks.canAssignSupervisor.mockReturnValue(true);
     mocks.writeAuditLog.mockResolvedValue(undefined);
     mocks.validateCsrfToken.mockResolvedValue(true);
+    mocks.connection.execute.mockImplementation(async (query: string, values?: unknown[]) => {
+      if (query.includes("SELECT job_number AS jobNumber")) return [[currentJob()], []];
+      if (query.includes("FROM users WHERE id=? FOR UPDATE")) {
+        return [[{
+          id: String(values?.[0] ?? supervisorId),
+          displayName: "Supervisor",
+          isActive: 1,
+          suspendedAt: null,
+          deletedAt: null,
+          roleId: "head-role",
+        }], []];
+      }
+      if (query.includes("FROM roles WHERE id=? FOR UPDATE")) {
+        const roleId = String(values?.[0] ?? "head-role");
+        return [[{
+          id: roleId,
+          code: "head_technician",
+          isActive: 1,
+          roleCode: "head_technician",
+          roleActive: 1,
+        }], []];
+      }
+      if (query.includes("SELECT u.id FROM users u JOIN roles r")) return [[{ id: supervisorId }], []];
+      return [{ affectedRows: 1 }, []];
+    });
   });
 
   it.each(["no grant", "role grant", "User Allow"])(
@@ -120,12 +147,8 @@ describe("PATCH /api/jobs/[jobId] UUID normalization", () => {
 
   it.each(["admin", "store"])("%s retains SO field update access", async (role) => {
     mocks.getCurrentUser.mockResolvedValue({ id: actorId, role });
-    mocks.connection.execute.mockImplementation(async (query: string) => {
-      if (query.includes("SELECT job_number AS jobNumber")) return [[currentJob()], []];
-      return [{ affectedRows: 1 }, []];
-    });
-
     const { PATCH } = await import("@/app/api/jobs/[jobId]/route");
+
     const response = await PATCH(createRequest({ jobName: "Updated SO" }), {
       params: Promise.resolve({ jobId }),
     });
@@ -133,10 +156,162 @@ describe("PATCH /api/jobs/[jobId] UUID normalization", () => {
     expect(response.status).toBe(200);
     expect(mocks.requirePermission).toHaveBeenCalledWith(actorId, "jobs.update");
     expect(mocks.connection.commit).toHaveBeenCalledOnce();
+    const updateCall = mocks.connection.execute.mock.calls.find(
+      ([query]) => typeof query === "string" && query.includes("UPDATE install_jobs SET job_number=?"),
+    );
+    expect(updateCall?.[1]?.[0]).toBe("JOB-001");
+  });
+
+  it.each(["admin", "store"])("%s can update SO details when the supplied Supervisor matches the stored value", async (role) => {
+    mocks.getCurrentUser.mockResolvedValue({ id: actorId, role });
+    const { PATCH } = await import("@/app/api/jobs/[jobId]/route");
+
+    const response = await PATCH(createRequest({
+      jobName: "Updated SO",
+      supervisorId: actorId.toUpperCase(),
+    }), { params: Promise.resolve({ jobId }) });
+
+    expect(response.status).toBe(200);
+    expect(mocks.requirePermission).toHaveBeenCalledWith(actorId, "jobs.update");
+    expect(mocks.requirePermission).not.toHaveBeenCalledWith(actorId, "jobs.assign_supervisor");
+    expect(mocks.connection.commit).toHaveBeenCalledOnce();
+  });
+
+  it("does not write an unchanged Supervisor-only request", async () => {
+    mocks.getCurrentUser.mockResolvedValue({ id: actorId, role: "user" });
+    const { PATCH } = await import("@/app/api/jobs/[jobId]/route");
+
+    const response = await PATCH(createRequest({ supervisorId: actorId }), {
+      params: Promise.resolve({ jobId }),
+    });
+
+    expect(response.status).toBe(200);
+    expect(mocks.requirePermission).not.toHaveBeenCalledWith(actorId, "jobs.update");
+    expect(mocks.connection.rollback).toHaveBeenCalledOnce();
+    expect(mocks.connection.commit).not.toHaveBeenCalled();
+    expect(mocks.connection.execute).not.toHaveBeenCalledWith(
+      expect.stringContaining("UPDATE install_jobs SET"),
+      expect.anything(),
+    );
+  });
+
+  it.each(["admin", "store"])("%s cannot change the Supervisor after loading the stored SO value", async (role) => {
+    mocks.getCurrentUser.mockResolvedValue({ id: actorId, role });
+    const { PATCH } = await import("@/app/api/jobs/[jobId]/route");
+
+    const response = await PATCH(createRequest({ supervisorId }), {
+      params: Promise.resolve({ jobId }),
+    });
+
+    expect(response.status).toBe(403);
+    expect(mocks.connection.execute).toHaveBeenCalledWith(
+      expect.stringContaining("SELECT job_number AS jobNumber"),
+      [jobId],
+    );
+    expect(mocks.requirePermission).not.toHaveBeenCalledWith(actorId, "jobs.assign_supervisor");
+    expect(mocks.connection.rollback).toHaveBeenCalledOnce();
+    expect(mocks.connection.execute).not.toHaveBeenCalledWith(
+      expect.stringContaining("UPDATE install_jobs SET"),
+      expect.anything(),
+    );
+  });
+
+  it("allows Head Technician to change the Supervisor only with assignment permission", async () => {
+    mocks.getCurrentUser.mockResolvedValue({ id: actorId, role: "head_technician" });
+    const { PATCH } = await import("@/app/api/jobs/[jobId]/route");
+
+    const response = await PATCH(createRequest({ supervisorId }), {
+      params: Promise.resolve({ jobId }),
+    });
+
+    expect(response.status).toBe(200);
+    expect(mocks.requirePermission).toHaveBeenCalledWith(actorId, "jobs.assign_supervisor");
+    expect(mocks.connection.execute).toHaveBeenCalledWith(
+      expect.stringContaining("FROM users WHERE id=? FOR UPDATE"),
+      [supervisorId],
+    );
+    expect(mocks.connection.execute).toHaveBeenCalledWith(
+      expect.stringContaining("FROM roles WHERE id=? FOR UPDATE"),
+      ["head-role"],
+    );
+    const supervisorLockIndex = mocks.connection.execute.mock.calls.findIndex(
+      ([query]) => typeof query === "string" && query.includes("FROM users WHERE id=? FOR UPDATE"),
+    );
+    const jobLockIndex = mocks.connection.execute.mock.calls.findIndex(
+      ([query]) => typeof query === "string" && query.includes("SELECT job_number AS jobNumber"),
+    );
+    expect(supervisorLockIndex).toBeLessThan(jobLockIndex);
+    expect(mocks.connection.commit).toHaveBeenCalledOnce();
+  });
+
+  it("allows Technician as Main and Intern as Assistant while preserving assigner permission checks", async () => {
+    mocks.getCurrentUser.mockResolvedValue({ id: actorId, role: "head_technician" });
+    mocks.connection.execute.mockImplementation(async (query: string, values?: unknown[]) => {
+      if (query.includes("SELECT job_number AS jobNumber")) return [[currentJob()], []];
+      if (query.includes("FROM users WHERE id=? FOR UPDATE")) {
+        const id = String(values?.[0] ?? "");
+        const isIntern = id === internId;
+        return [[{
+          id,
+          displayName: isIntern ? "Intern" : "Technician",
+          isActive: 1,
+          suspendedAt: null,
+          deletedAt: null,
+          roleId: isIntern ? "intern-role" : "technician-role",
+        }], []];
+      }
+      if (query.includes("FROM roles WHERE id=? FOR UPDATE")) {
+        const roleId = String(values?.[0] ?? "");
+        return [[{
+          id: roleId,
+          code: roleId === "intern-role" ? "intern" : "technician",
+          isActive: 1,
+        }], []];
+      }
+      return [{ affectedRows: 1 }, []];
+    });
+    const { PATCH } = await import("@/app/api/jobs/[jobId]/route");
+
+    const response = await PATCH(createRequest({
+      supervisorId,
+      assistantId: internId,
+    }), { params: Promise.resolve({ jobId }) });
+
+    expect(response.status).toBe(200);
+    expect(mocks.requirePermission).toHaveBeenCalledWith(actorId, "jobs.assign_supervisor");
+    expect(mocks.connection.execute).toHaveBeenCalledWith(
+      expect.stringContaining("UPDATE install_jobs SET job_number=?"),
+      expect.arrayContaining([supervisorId, "Intern"]),
+    );
+    expect(mocks.connection.commit).toHaveBeenCalledOnce();
+  });
+
+  it("rejects Head Technician Supervisor changes when assignment permission is absent", async () => {
+    mocks.getCurrentUser.mockResolvedValue({ id: actorId, role: "head_technician" });
+    mocks.requirePermission.mockRejectedValue(new Error("FORBIDDEN"));
+    const { PATCH } = await import("@/app/api/jobs/[jobId]/route");
+
+    const response = await PATCH(createRequest({ supervisorId }), {
+      params: Promise.resolve({ jobId }),
+    });
+
+    expect(response.status).toBe(403);
+    expect(mocks.connection.rollback).toHaveBeenCalledOnce();
+    expect(mocks.connection.commit).not.toHaveBeenCalled();
+  });
+
+  it("rejects attempts to change a stored SO number through PATCH", async () => {
+    const { PATCH } = await import("@/app/api/jobs/[jobId]/route");
+    const response = await PATCH(createRequest({ jobNumber: "SO70-999" }), {
+      params: Promise.resolve({ jobId }),
+    });
+
+    expect(response.status).toBe(400);
+    expect(mocks.getConnection).not.toHaveBeenCalled();
   });
 
   it("preserves an existing item and assignee when UUID casing differs", async () => {
-    mocks.connection.execute.mockImplementation(async (query: string) => {
+    mocks.connection.execute.mockImplementation(async (query: string, values?: unknown[]) => {
       if (query.includes("SELECT job_number AS jobNumber")) {
         return [[currentJob()], []];
       }
@@ -148,8 +323,18 @@ describe("PATCH /api/jobs/[jobId] UUID normalization", () => {
           assistantUserId: null,
         }], []];
       }
-      if (query.includes("SELECT u.id FROM users")) {
-        return [[{ id: assigneeId }], []];
+      if (query.includes("FROM users WHERE id=? FOR UPDATE")) {
+        return [[{
+          id: String(values?.[0] ?? assigneeId),
+          displayName: "Technician",
+          isActive: 1,
+          suspendedAt: null,
+          deletedAt: null,
+          roleId: "technician-role",
+        }], []];
+      }
+      if (query.includes("FROM roles WHERE id=? FOR UPDATE")) {
+        return [[{ id: "technician-role", code: "technician", isActive: 1 }], []];
       }
       return [{ affectedRows: 1 }, []];
     });
@@ -203,12 +388,29 @@ describe("PATCH /api/jobs/[jobId] UUID normalization", () => {
   it("accepts an uppercase supervisor UUID matching a database UUID", async () => {
     mocks.getCurrentUser.mockResolvedValue({ id: actorId, role: "head_technician" });
 
-    mocks.connection.execute.mockImplementation(async (query: string) => {
+    mocks.connection.execute.mockImplementation(async (query: string, values?: unknown[]) => {
       if (query.includes("SELECT job_number AS jobNumber")) {
         return [[currentJob()], []];
       }
-      if (query.includes("SELECT u.id FROM users u JOIN roles r")) {
-        return [[{ id: supervisorId.toUpperCase() }], []];
+      if (query.includes("FROM users WHERE id=? FOR UPDATE")) {
+        return [[{
+          id: String(values?.[0] ?? supervisorId).toUpperCase(),
+          displayName: "Supervisor",
+          isActive: 1,
+          suspendedAt: null,
+          deletedAt: null,
+          roleId: "head-role",
+        }], []];
+      }
+      if (query.includes("FROM roles WHERE id=? FOR UPDATE")) {
+        const roleId = String(values?.[0] ?? "head-role");
+        return [[{
+          id: roleId,
+          code: "head_technician",
+          isActive: 1,
+          roleCode: "head_technician",
+          roleActive: 1,
+        }], []];
       }
       return [{ affectedRows: 1 }, []];
     });
@@ -223,24 +425,52 @@ describe("PATCH /api/jobs/[jobId] UUID normalization", () => {
     expect(mocks.connection.commit).toHaveBeenCalledTimes(1);
   });
 
-  it("allows an administrator to change the supervisor", async () => {
-    mocks.connection.execute.mockImplementation(async (query: string) => {
+  it.each([
+    ["admin", { supervisorId }],
+    ["admin", { assistantId: assigneeId }],
+    ["store", { supervisorId }],
+    ["store", { assistantId: assigneeId }],
+    ["user", { supervisorId }],
+    ["user", { assistantId: assigneeId }],
+    ["technician", { supervisorId }],
+    ["intern", { supervisorId }],
+  ])(
+    "denies %s from changing assignment fields even if permission checks are mocked as granted",
+    async (role, body) => {
+      mocks.getCurrentUser.mockResolvedValue({ id: actorId, role });
+      const { PATCH } = await import("@/app/api/jobs/[jobId]/route");
+      const response = await PATCH(createRequest(body), { params: Promise.resolve({ jobId }) });
+
+      expect(response.status).toBe(403);
+      if (role === "technician") {
+        expect(mocks.getConnection).not.toHaveBeenCalled();
+      } else {
+        expect(mocks.connection.execute).toHaveBeenCalledWith(
+          expect.stringContaining("SELECT job_number AS jobNumber"),
+          [jobId],
+        );
+        expect(mocks.connection.rollback).toHaveBeenCalledOnce();
+      }
+    },
+  );
+
+  it("rejects an inactive assistant account after locking its user and role rows", async () => {
+    mocks.getCurrentUser.mockResolvedValue({ id: actorId, role: "head_technician" });
+    mocks.connection.execute.mockImplementation(async (query: string, values?: unknown[]) => {
       if (query.includes("SELECT job_number AS jobNumber")) return [[currentJob()], []];
-      if (query.includes("SELECT u.id FROM users u JOIN roles r")) return [[{ id: supervisorId }], []];
-      return [{ affectedRows: 1 }, []];
-    });
-
-    const { PATCH } = await import("@/app/api/jobs/[jobId]/route");
-    const response = await PATCH(createRequest({ supervisorId }), { params: Promise.resolve({ jobId }) });
-
-    expect(response.status).toBe(200);
-    expect(mocks.connection.commit).toHaveBeenCalledOnce();
-  });
-
-  it("rejects an inactive or unsupported assistant account", async () => {
-    mocks.connection.execute.mockImplementation(async (query: string) => {
-      if (query.includes("SELECT job_number AS jobNumber")) return [[currentJob()], []];
-      if (query.includes("SELECT u.id,u.display_name AS displayName")) return [[], []];
+      if (query.includes("FROM users WHERE id=? FOR UPDATE")) {
+        return [[{
+          id: String(values?.[0] ?? assigneeId),
+          displayName: "Inactive Technician",
+          isActive: 0,
+          suspendedAt: "2026-01-01",
+          deletedAt: null,
+          roleId: "technician-role",
+        }], []];
+      }
+      if (query.includes("FROM roles WHERE id=? FOR UPDATE")) {
+        return [[{ id: "technician-role", code: "technician", isActive: 1 }], []];
+      }
       return [{ affectedRows: 1 }, []];
     });
 
@@ -248,16 +478,50 @@ describe("PATCH /api/jobs/[jobId] UUID normalization", () => {
     const response = await PATCH(createRequest({ assistantId: assigneeId }), { params: Promise.resolve({ jobId }) });
 
     expect(response.status).toBe(400);
-    const assistantQuery = mocks.connection.execute.mock.calls.find(
-      ([query]) => typeof query === "string" && query.includes("SELECT u.id,u.display_name AS displayName"),
+    const userLockIndex = mocks.connection.execute.mock.calls.findIndex(
+      ([query]) => typeof query === "string" && query.includes("FROM users WHERE id=? FOR UPDATE"),
     );
-    expect(assistantQuery?.[0]).toContain("u.suspended_at IS NULL AND u.deleted_at IS NULL");
-    expect(assistantQuery?.[1]).toEqual([assigneeId, "technician", "user"]);
+    const roleLockIndex = mocks.connection.execute.mock.calls.findIndex(
+      ([query]) => typeof query === "string" && query.includes("FROM roles WHERE id=? FOR UPDATE"),
+    );
+    const jobLockIndex = mocks.connection.execute.mock.calls.findIndex(
+      ([query]) => typeof query === "string" && query.includes("SELECT job_number AS jobNumber"),
+    );
+    expect(userLockIndex).toBeGreaterThanOrEqual(0);
+    expect(roleLockIndex).toBeGreaterThan(userLockIndex);
+    expect(jobLockIndex).toBeGreaterThan(roleLockIndex);
     expect(mocks.connection.rollback).toHaveBeenCalledOnce();
     expect(mocks.connection.commit).not.toHaveBeenCalled();
   });
 
-  it("removes assignments and logs before soft-deleting an item through job update", async () => {
+  it.each(["technician", "intern", "user"])(
+    "blocks %s from deleting an assigned S/N through job update",
+    async (role) => {
+      mocks.getCurrentUser.mockResolvedValue({ id: actorId, role });
+      mocks.connection.execute.mockImplementation(async (query: string) => {
+        if (query.includes("SELECT job_number AS jobNumber")) return [[currentJob()], []];
+        if (query.includes("SELECT i.id,i.item_name AS itemName,i.serial_number AS serialNumber")) {
+          return [[{
+            id: itemId,
+            serialNumber: "SN-001",
+            assignedUserId: assigneeId,
+            assistantUserId: null,
+          }], []];
+        }
+        return [{ affectedRows: 1 }, []];
+      });
+
+      const { PATCH } = await import("@/app/api/jobs/[jobId]/route");
+      const response = await PATCH(createRequest({ items: [] }), { params: Promise.resolve({ jobId }) });
+
+      expect(response.status).toBe(403);
+      expect(mocks.connection.commit).not.toHaveBeenCalled();
+      expect(vi.mocked(saveItemAssignment)).not.toHaveBeenCalled();
+    },
+  );
+
+  it("blocks Head Technician from soft-deleting an assigned S/N through job update", async () => {
+    mocks.getCurrentUser.mockResolvedValue({ id: actorId, role: "head_technician" });
     mocks.connection.execute.mockImplementation(async (query: string) => {
       if (query.includes("SELECT job_number AS jobNumber")) return [[currentJob()], []];
       if (query.includes("SELECT i.id,i.item_name AS itemName,i.serial_number AS serialNumber")) {
@@ -274,21 +538,105 @@ describe("PATCH /api/jobs/[jobId] UUID normalization", () => {
     const { PATCH } = await import("@/app/api/jobs/[jobId]/route");
     const response = await PATCH(createRequest({ items: [] }), { params: Promise.resolve({ jobId }) });
 
+    expect(response.status).toBe(403);
+    expect(vi.mocked(saveItemAssignment)).not.toHaveBeenCalled();
+    expect(mocks.connection.commit).not.toHaveBeenCalled();
+  });
+
+  it("allows Head Technician to cancel all assignments and retain the S/N", async () => {
+    mocks.getCurrentUser.mockResolvedValue({ id: actorId, role: "head_technician" });
+    mocks.connection.execute.mockImplementation(async (query: string) => {
+      if (query.includes("SELECT job_number AS jobNumber")) return [[currentJob()], []];
+      if (query.includes("SELECT i.id,i.item_name AS itemName,i.serial_number AS serialNumber")) {
+        return [[{
+          id: itemId,
+          itemName: "Device A",
+          serialNumber: "SN-001",
+          department: null,
+          assignedUserId: assigneeId,
+          assistantUserId: "55555555-5555-4555-8555-555555555555",
+        }], []];
+      }
+      return [{ affectedRows: 1 }, []];
+    });
+
+    const { PATCH } = await import("@/app/api/jobs/[jobId]/route");
+    const response = await PATCH(createRequest({
+      items: [{
+        id: itemId,
+        itemName: "Device A",
+        serialNumber: "SN-001",
+        department: null,
+        assignedUserId: null,
+        assistantUserId: null,
+      }],
+    }), { params: Promise.resolve({ jobId }) });
+
     expect(response.status).toBe(200);
-    expect(vi.mocked(saveItemAssignment).mock.calls.map((call) => call.slice(1))).toEqual([[
+    expect(vi.mocked(saveItemAssignment)).toHaveBeenCalledWith(
+      expect.anything(),
       itemId,
       "SN-001",
       { mainAssigneeId: null, assistantAssigneeId: null },
       actorId,
-    ]]);
-    expect(mocks.connection.execute).toHaveBeenCalledWith(
-      expect.stringContaining("deletion_source='item'"),
-      expect.any(Array),
     );
-    expect(mocks.connection.commit).toHaveBeenCalledOnce();
   });
 
+  it.each(["admin", "store"])(
+    "allows %s to delete an unassigned S/N through job update",
+    async (role) => {
+      mocks.getCurrentUser.mockResolvedValue({ id: actorId, role });
+      mocks.connection.execute.mockImplementation(async (query: string) => {
+        if (query.includes("SELECT job_number AS jobNumber")) return [[currentJob()], []];
+        if (query.includes("SELECT i.id,i.item_name AS itemName,i.serial_number AS serialNumber")) {
+          return [[{
+            id: itemId,
+            itemName: "Device A",
+            serialNumber: "SN-001",
+            department: null,
+            assignedUserId: null,
+            assistantUserId: null,
+          }], []];
+        }
+        return [{ affectedRows: 1 }, []];
+      });
+
+      const { PATCH } = await import("@/app/api/jobs/[jobId]/route");
+      const response = await PATCH(createRequest({ items: [] }), { params: Promise.resolve({ jobId }) });
+
+      expect(response.status).toBe(200);
+      expect(vi.mocked(saveItemAssignment)).not.toHaveBeenCalled();
+    },
+  );
+
+  it.each(["admin", "store"])(
+    "requires Head Technician cancellation before %s deletes an assigned S/N",
+    async (role) => {
+      mocks.getCurrentUser.mockResolvedValue({ id: actorId, role });
+      mocks.connection.execute.mockImplementation(async (query: string) => {
+        if (query.includes("SELECT job_number AS jobNumber")) return [[currentJob()], []];
+        if (query.includes("SELECT i.id,i.item_name AS itemName,i.serial_number AS serialNumber")) {
+          return [[{
+            id: itemId,
+            serialNumber: "SN-001",
+            assignedUserId: assigneeId,
+            assistantUserId: "55555555-5555-4555-8555-555555555555",
+          }], []];
+        }
+        return [{ affectedRows: 1 }, []];
+      });
+
+      const { PATCH } = await import("@/app/api/jobs/[jobId]/route");
+      const response = await PATCH(createRequest({ items: [] }), { params: Promise.resolve({ jobId }) });
+      const body = await response.json();
+
+      expect(response.status).toBe(409);
+      expect(body.error).toContain("Head Technician");
+    },
+  );
+
   it("rejects removing every active S/N from a Done SO through job update", async () => {
+    mocks.getCurrentUser.mockResolvedValue({ id: actorId, role: "head_technician" });
     mocks.connection.execute.mockImplementation(async (query: string) => {
       if (query.includes("SELECT job_number AS jobNumber")) {
         return [[{ ...currentJob(), status: "done" }], []];
@@ -532,7 +880,7 @@ describe("PATCH /api/jobs/[jobId] UUID normalization", () => {
 
   it("allows Head Technician assignment-only changes without writing machine details", async () => {
     mocks.getCurrentUser.mockResolvedValue({ id: actorId, role: "head_technician" });
-    mocks.connection.execute.mockImplementation(async (query: string) => {
+    mocks.connection.execute.mockImplementation(async (query: string, values?: unknown[]) => {
       if (query.includes("SELECT job_number AS jobNumber")) return [[currentJob()], []];
       if (query.includes("SELECT i.id,i.item_name AS itemName,i.serial_number AS serialNumber")) {
         return [[{
@@ -543,6 +891,19 @@ describe("PATCH /api/jobs/[jobId] UUID normalization", () => {
           assignedUserId: assigneeId,
           assistantUserId: null,
         }], []];
+      }
+      if (query.includes("FROM users WHERE id=? FOR UPDATE")) {
+        return [[{
+          id: String(values?.[0] ?? actorId),
+          displayName: "Technician",
+          isActive: 1,
+          suspendedAt: null,
+          deletedAt: null,
+          roleId: "technician-role",
+        }], []];
+      }
+      if (query.includes("FROM roles WHERE id=? FOR UPDATE")) {
+        return [[{ id: "technician-role", code: "technician", isActive: 1 }], []];
       }
       return [{ affectedRows: 1 }, []];
     });
@@ -564,6 +925,14 @@ describe("PATCH /api/jobs/[jobId] UUID normalization", () => {
       expect.stringContaining("UPDATE install_job_items SET item_name"),
       expect.any(Array),
     );
+    const userLockIndex = mocks.connection.execute.mock.calls.findIndex(
+      ([query]) => typeof query === "string" && query.includes("FROM users WHERE id=? FOR UPDATE"),
+    );
+    const jobLockIndex = mocks.connection.execute.mock.calls.findIndex(
+      ([query]) => typeof query === "string" && query.includes("SELECT job_number AS jobNumber"),
+    );
+    expect(userLockIndex).toBeGreaterThanOrEqual(0);
+    expect(userLockIndex).toBeLessThan(jobLockIndex);
     expect(mocks.connection.commit).toHaveBeenCalledOnce();
   });
 });

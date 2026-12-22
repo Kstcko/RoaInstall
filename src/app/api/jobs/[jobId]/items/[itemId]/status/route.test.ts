@@ -57,18 +57,18 @@ describe("PATCH /api/jobs/[jobId]/items/[itemId]/status authorization", () => {
     ], []]);
   });
 
-  it("denies Technician from changing S/N status regardless of assignment", async () => {
+  it("denies Technician from changing an unassigned S/N status", async () => {
     const { PATCH } = await import("@/app/api/jobs/[jobId]/items/[itemId]/status/route");
 
     const response = await PATCH(createRequest(), { params: Promise.resolve({ jobId, itemId }) });
 
     expect(response.status).toBe(403);
-    expect(mocks.getConnection).not.toHaveBeenCalled();
-    expect(mocks.connection.rollback).not.toHaveBeenCalled();
+    expect(mocks.getConnection).toHaveBeenCalledOnce();
+    expect(mocks.connection.rollback).toHaveBeenCalledOnce();
     expect(mocks.connection.commit).not.toHaveBeenCalled();
   });
 
-  it("denies an assigned assistant Technician from changing S/N status", async () => {
+  it("allows an assigned assistant Technician to change S/N status", async () => {
     mocks.connection.execute.mockImplementation(async (query: string) => {
       if (query.includes("SELECT id FROM install_jobs")) return [[{ id: jobId }], []];
       return [[{
@@ -83,12 +83,11 @@ describe("PATCH /api/jobs/[jobId]/items/[itemId]/status authorization", () => {
     const { PATCH } = await import("@/app/api/jobs/[jobId]/items/[itemId]/status/route");
     const response = await PATCH(createRequest(), { params: Promise.resolve({ jobId, itemId }) });
 
-    expect(response.status).toBe(403);
-    expect(mocks.getConnection).not.toHaveBeenCalled();
-    expect(mocks.connection.execute).not.toHaveBeenCalled();
+    expect(response.status).toBe(200);
+    expect(mocks.connection.commit).toHaveBeenCalledOnce();
   });
 
-  it("denies an assigned main Technician from changing S/N status", async () => {
+  it("allows an assigned main Technician to change S/N status", async () => {
     mocks.connection.execute.mockImplementation(async (query: string) => {
       if (query.includes("SELECT id FROM install_jobs")) return [[{ id: jobId }], []];
       return [[{
@@ -99,17 +98,6 @@ describe("PATCH /api/jobs/[jobId]/items/[itemId]/status authorization", () => {
         assistantAssigneeId: null,
       }], []];
     });
-
-    const { PATCH } = await import("@/app/api/jobs/[jobId]/items/[itemId]/status/route");
-    const response = await PATCH(createRequest(), { params: Promise.resolve({ jobId, itemId }) });
-
-    expect(response.status).toBe(403);
-    expect(mocks.getConnection).not.toHaveBeenCalled();
-    expect(mocks.connection.execute).not.toHaveBeenCalled();
-  });
-
-  it("preserves the administrator override for unassigned items", async () => {
-    mocks.getCurrentUser.mockResolvedValue({ id: actorId, role: "admin" });
 
     const { PATCH } = await import("@/app/api/jobs/[jobId]/items/[itemId]/status/route");
     const response = await PATCH(createRequest(), { params: Promise.resolve({ jobId, itemId }) });
@@ -138,4 +126,17 @@ describe("PATCH /api/jobs/[jobId]/items/[itemId]/status authorization", () => {
     expect(response.status).toBe(403);
     expect(mocks.getConnection).not.toHaveBeenCalled();
   });
+
+  it.each(["admin", "store", "user"])(
+    "denies %s from changing S/N status despite mocked permission grants",
+    async (role) => {
+      mocks.getCurrentUser.mockResolvedValue({ id: actorId, role });
+      const { PATCH } = await import("@/app/api/jobs/[jobId]/items/[itemId]/status/route");
+
+      const response = await PATCH(createRequest(), { params: Promise.resolve({ jobId, itemId }) });
+
+      expect(response.status).toBe(403);
+      expect(mocks.getConnection).not.toHaveBeenCalled();
+    },
+  );
 });

@@ -33,6 +33,9 @@ export async function PATCH(request: Request, context: RouteContext) {
   try {
     const user = await getCurrentUser();
     if (!user) return NextResponse.json({ error: "กรุณาเข้าสู่ระบบ" }, { status: 401 });
+    if (!["head_technician", "technician"].includes(user.role)) {
+      return NextResponse.json({ error: "Role นี้ไม่สามารถจัดการ Progress ได้" }, { status: 403 });
+    }
     await requirePermission(user.id, "progress.update");
 
     const { jobId, itemId, progressId } = await context.params;
@@ -156,6 +159,9 @@ export async function DELETE(request: Request, context: RouteContext) {
   try {
     const user = await getCurrentUser();
     if (!user) return NextResponse.json({ error: "กรุณาเข้าสู่ระบบ" }, { status: 401 });
+    if (!["head_technician", "technician"].includes(user.role)) {
+      return NextResponse.json({ error: "Role นี้ไม่สามารถจัดการ Progress ได้" }, { status: 403 });
+    }
     await requirePermission(user.id, "progress.delete");
 
     const { jobId, itemId, progressId } = await context.params;

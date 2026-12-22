@@ -8,9 +8,10 @@ import { readJsonObject } from "@/lib/request";
 import { writeAuditLog } from "@/lib/audit";
 import { validateCsrfToken } from "@/lib/csrf";
 import {
+  areValidItemAssignees,
   hasItemMachineDetailsChanged,
+  lockAssignmentUsersInOrder,
   saveItemAssignment,
-  validateItemAssignees,
 } from "@/lib/item-assignments";
 
 type Context = { params: Promise<{ jobId: string }> };
@@ -95,6 +96,9 @@ export async function PUT(request: Request, context: Context) {
 
     connection = await getDatabase().getConnection();
     await connection.beginTransaction();
+    const assigneeIds = [...new Set(normalizedItems.flatMap((item) =>
+      [item.assignedUserId, item.assistantUserId].filter((value): value is string => Boolean(value))))];
+    const lockedAssignees = await lockAssignmentUsersInOrder(connection, assigneeIds);
     const [jobRows] = await connection.execute(
       "SELECT id,status FROM install_jobs WHERE id=? AND deleted_at IS NULL FOR UPDATE",
       [jobId],
@@ -135,38 +139,62 @@ export async function PUT(request: Request, context: Context) {
       await connection.rollback();
       return NextResponse.json({ error: "SO ที่เสร็จแล้วต้องมี S/N ที่ใช้งานอยู่และเสร็จแล้วเท่านั้น" }, { status: 409 });
     }
+    const retainedIds = new Set(normalizedItems.map((item) => item.id?.toLowerCase()).filter((itemId): itemId is string => Boolean(itemId)));
+    const retainedExisting = existing.filter((item) => retainedIds.has(item.id.toLowerCase()));
+    const retainedNext = normalizedItems.filter((item) => item.id);
+    const deletedItems = existing.filter((item) => !retainedIds.has(item.id.toLowerCase()));
+    const deletedItemsWithAssignments = deletedItems.filter((item) =>
+      Boolean(item.assignedUserId || item.assistantUserId));
     if (user.role === "head_technician" &&
-        hasItemMachineDetailsChanged(existing, normalizedItems)) {
+        (normalizedItems.some((item) => !item.id) ||
+         hasItemMachineDetailsChanged(retainedExisting, retainedNext))) {
       await connection.rollback();
       return NextResponse.json({ error: "ไม่มีสิทธิ์แก้ไขข้อมูลเครื่องจักร" }, { status: 403 });
+    }
+    if (user.role === "head_technician" && deletedItems.length > 0) {
+      await connection.rollback();
+      return NextResponse.json({ error: "Head Technician ไม่สามารถลบ S/N ได้" }, { status: 403 });
+    }
+    if (["technician", "intern", "user"].includes(user.role) && (deletedItems.length > 0)) {
+      await connection.rollback();
+      return NextResponse.json({ error: "Role นี้ไม่มีสิทธิ์ลบ S/N" }, { status: 403 });
+    }
+    if (["admin", "store"].includes(user.role) && deletedItemsWithAssignments.length > 0) {
+      await connection.rollback();
+      return NextResponse.json({ error: "ต้องให้ Head Technician ยกเลิก Main/Assistant Assignment ก่อนลบ S/N" }, { status: 409 });
     }
     const nextMap = new Map(normalizedItems.filter((item) => item.id).map((item) => [
       item.id!.toLowerCase(),
       { main: item.assignedUserId?.toLowerCase() ?? null, assistant: item.assistantUserId?.toLowerCase() ?? null },
     ]));
-    const assignmentsChanged = existing.some((item) => {
+    const assignmentsChanged = retainedExisting.some((item) => {
       const next = nextMap.get(item.id.toLowerCase());
-      return !next || next.main !== (item.assignedUserId?.toLowerCase() ?? null) ||
-        next.assistant !== (item.assistantUserId?.toLowerCase() ?? null);
-    }) || normalizedItems.some((item) => !item.id && Boolean(item.assignedUserId));
-    if (user.role === "head_technician" && !assignmentsChanged) {
+      return next && (
+        next.main !== (item.assignedUserId?.toLowerCase() ?? null) ||
+        next.assistant !== (item.assistantUserId?.toLowerCase() ?? null)
+      );
+    });
+    if (assignmentsChanged && user.role !== "head_technician") {
       await connection.rollback();
-      return NextResponse.json({ error: "ไม่มีข้อมูลการมอบหมายที่ต้องการเปลี่ยน" }, { status: 403 });
+      return NextResponse.json({ error: "เฉพาะ Head Technician เท่านั้นที่มอบหมายงานช่างได้" }, { status: 403 });
     }
     if (assignmentsChanged) await requirePermission(user.id, "jobs.assign_supervisor");
-    const assigneeIds = [...new Set(normalizedItems.flatMap((item) => [item.assignedUserId, item.assistantUserId]).filter((value): value is string => Boolean(value)))];
-    if (!(await validateItemAssignees(connection, assigneeIds))) {
+    if (!areValidItemAssignees(lockedAssignees, normalizedItems.map((item) => ({
+      mainAssigneeId: item.assignedUserId,
+      assistantAssigneeId: item.assistantUserId,
+    })))) {
       await connection.rollback();
       return NextResponse.json({ error: "พบผู้รับผิดชอบที่ไม่มีสิทธิ์หรือปิดใช้งานแล้ว" }, { status: 400 });
     }
-    const retainedIds = new Set(normalizedItems.map((item) => item.id?.toLowerCase()).filter((itemId): itemId is string => Boolean(itemId)));
     const deletionBatchId = randomUUID();
     for (const existingItem of existing) {
       if (!retainedIds.has(existingItem.id.toLowerCase())) {
-        await saveItemAssignment(connection, existingItem.id, existingItem.serialNumber, {
-          mainAssigneeId: null,
-          assistantAssigneeId: null,
-        }, user.id);
+        if (existingItem.assignedUserId || existingItem.assistantUserId) {
+          await saveItemAssignment(connection, existingItem.id, existingItem.serialNumber, {
+            mainAssigneeId: null,
+            assistantAssigneeId: null,
+          }, user.id);
+        }
         await connection.execute(
           `UPDATE install_job_items SET deleted_at=UTC_TIMESTAMP(3),deleted_by=?,
             deletion_source='item',deletion_batch_id=?,updated_by=? WHERE id=?`,

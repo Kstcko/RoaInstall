@@ -19,7 +19,7 @@ const TaskStore = (() => {
       throw new Error('เซิร์ฟเวอร์ส่งข้อมูลไม่ถูกต้อง กรุณาติดต่อผู้ดูแลระบบ');
     }
     if (!response.ok) {
-      throw new Error(result.message || 'ดำเนินการกับรายการงานไม่สำเร็จ');
+      throw new Error(result.message || result.error || 'ดำเนินการกับรายการงานไม่สำเร็จ');
     }
     return result;
   }
@@ -119,19 +119,35 @@ const TaskStore = (() => {
   async function create(task) {
     await initialize();
     const result = await request('create', task);
-    return result.id;
+    if (typeof result.id !== 'string' || typeof result.jobNumber !== 'string' || !result.jobNumber) {
+      throw new Error('เซิร์ฟเวอร์ไม่ได้ส่งเลข SO ที่สร้างกลับมา');
+    }
+    return { id: result.id, jobNumber: result.jobNumber };
   }
 
   // บันทึกการแก้ไขงานเดี่ยว
   async function update(task) {
     await initialize();
-    await request('update', task);
+    await request('update', withoutAssignmentFields(task));
+  }
+
+  function withoutAssignmentFields(task) {
+    if (permissions['tasks.assign'] === true) return task;
+    const jobFields = { ...task };
+    delete jobFields.technicianId;
+    delete jobFields.assistantId;
+    delete jobFields.installationAssistantId;
+    return jobFields;
   }
 
   // บันทึกการแก้ไขหลายงาน
   async function bulkUpdate(tasks) {
     await initialize();
-    await request('bulkUpdate', { tasks });
+    const result = await request('bulkUpdate', { tasks: tasks.map(withoutAssignmentFields) });
+    if (!Array.isArray(result.results) || result.results.length !== tasks.length) {
+      throw new Error('เซิร์ฟเวอร์ส่งผลการบันทึกแบบกลุ่มไม่ถูกต้อง');
+    }
+    return result;
   }
 
   // ย้ายหลายงานไปถังขยะ
@@ -164,6 +180,11 @@ const TaskStore = (() => {
     await request('assignAssistant', { id, technicianId });
   }
 
+  async function updateItemAssignments(jobId, items) {
+    await initialize();
+    await request('updateItemAssignments', { jobId, items });
+  }
+
   // ย้ายงานเดี่ยวไปถังขยะ
   async function remove(id) {
     await initialize();
@@ -188,6 +209,53 @@ const TaskStore = (() => {
       throw new Error('ข้อมูลประวัติสถานะจากเซิร์ฟเวอร์ไม่ถูกต้อง');
     }
     return result.history;
+  }
+
+  async function getItemProgress(jobId, itemId) {
+    await initialize();
+    const result = await request('itemProgress', { jobId, itemId });
+    if (!Array.isArray(result.progress)) {
+      throw new Error('ข้อมูล Progress จากเซิร์ฟเวอร์ไม่ถูกต้อง');
+    }
+    return result.progress;
+  }
+
+  async function getItemProgressHistory(jobId, itemId) {
+    await initialize();
+    const result = await request('itemProgressHistory', { jobId, itemId });
+    if (!Array.isArray(result.history)) {
+      throw new Error('ข้อมูลประวัติ Progress จากเซิร์ฟเวอร์ไม่ถูกต้อง');
+    }
+    return result.history;
+  }
+
+  async function createItemProgress(jobId, itemId, taskName, taskDescription) {
+    await initialize();
+    return request('createItemProgress', { jobId, itemId, taskName, taskDescription });
+  }
+
+  async function updateItemProgress(jobId, itemId, progressId, taskName, taskDescription) {
+    await initialize();
+    return request('updateItemProgress', { jobId, itemId, progressId, taskName, taskDescription });
+  }
+
+  async function updateItemStatus(jobId, itemId, status, credentials = {}) {
+    await initialize();
+    return request('updateItemStatus', {
+      jobId,
+      itemId,
+      status,
+      username: credentials.username,
+      password: credentials.password
+    });
+  }
+
+  function canManageItem(item, permission, user) {
+    if (permissions[permission] !== true || !['head_technician', 'technician'].includes(user?.role)) return false;
+    if (user.role === 'head_technician') return true;
+    const userId = user.id || user.userId;
+    return typeof userId === 'string' && [item?.assignedUserId, item?.assistantUserId]
+      .some(assigneeId => typeof assigneeId === 'string' && assigneeId.toLowerCase() === userId.toLowerCase());
   }
 
   // โหลดรายการแจ้งเตือนและจำนวนที่ยังไม่ได้อ่าน
@@ -224,8 +292,15 @@ const TaskStore = (() => {
     permanentDelete,
     assignTechnician,
     assignAssistant,
+    updateItemAssignments,
     remove,
     updateStatus,
-    getStatusHistory
+    getStatusHistory,
+    getItemProgress,
+    getItemProgressHistory,
+    createItemProgress,
+    updateItemProgress,
+    updateItemStatus,
+    canManageItem
   };
 })();

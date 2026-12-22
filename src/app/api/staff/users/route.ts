@@ -55,8 +55,8 @@ export async function POST(request: Request) {
     const phone = typeof body.phone === "string" ? body.phone.trim() : "";
     const password = typeof body.password === "string" ? body.password : "";
     const roleCode = typeof body.role === "string" ? body.role : "";
-    if (!/^[a-zA-Z0-9._-]{3,80}$/.test(username) || email.length > 254 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) || !displayName || displayName.length > 160 || phone.length > 30 || !/^[0-9+(). -]*$/.test(phone) || password.length < 12 || password.length > 256 || !roleCode) {
-      return NextResponse.json({ error: "ตรวจสอบชื่อผู้ใช้ อีเมล ชื่อที่แสดง บทบาท และรหัสผ่านอย่างน้อย 12 ตัวอักษร" }, { status: 400 });
+    if (!/^[a-zA-Z0-9._-]{3,80}$/.test(username) || email.length > 254 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) || !displayName || displayName.length > 160 || phone.length > 30 || !/^[0-9+(). -]*$/.test(phone) || password.length < 8 || password.length > 16 || !roleCode) {
+      return NextResponse.json({ error: "ตรวจสอบชื่อผู้ใช้ อีเมล ชื่อที่แสดง บทบาท และรหัสผ่าน 8–16 ตัวอักษร" }, { status: 400 });
     }
 
     const db = getDatabase();

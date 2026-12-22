@@ -7,6 +7,7 @@ const mocks = vi.hoisted(() => ({
   getConnection: vi.fn(),
   writeAuditLog: vi.fn(),
   cookieValues: {} as Record<string, string>,
+  createRoleCode: "technician",
   role: "admin",
   connection: {
     beginTransaction: vi.fn(),
@@ -38,7 +39,7 @@ vi.mock("next/headers", () => ({
 const actorId = "22222222-2222-4222-8222-222222222222";
 const csrfToken = "valid-csrf-token";
 
-function createRequest(includeCsrf = true) {
+function createRequest(includeCsrf = true, roleCode = mocks.createRoleCode, password = "AsecurePass12345") {
   return new Request("http://localhost/api/staff/users", {
     method: "POST",
     headers: {
@@ -50,8 +51,8 @@ function createRequest(includeCsrf = true) {
       email: "worker@example.test",
       displayName: "New Worker",
       phone: "123456",
-      password: "a-secure-password",
-      role: "technician",
+      password,
+      role: roleCode,
     }),
   });
 }
@@ -60,6 +61,7 @@ describe("/api/staff/users collection", () => {
   beforeEach(() => {
     vi.clearAllMocks();
     mocks.role = "admin";
+    mocks.createRoleCode = "technician";
     mocks.cookieValues = { csrf_token: csrfToken };
     mocks.getCurrentUser.mockImplementation(async () => ({ id: actorId, role: mocks.role }));
     mocks.hashPassword.mockResolvedValue("hashed-password");
@@ -68,7 +70,7 @@ describe("/api/staff/users collection", () => {
         return [[{ role: mocks.role, allowed: 1, overrideAllowed: 1 }], []];
       }
       if (query.includes("SELECT id FROM roles WHERE code=? AND is_active=1")) {
-        return [[{ id: "technician-role-id" }], []];
+        return [[{ id: `${mocks.createRoleCode}-role-id` }], []];
       }
       if (query.includes("SELECT u.id,u.username,u.email")) {
         return [[
@@ -77,7 +79,14 @@ describe("/api/staff/users collection", () => {
         ], []];
       }
       if (query.includes("SELECT code,name FROM roles")) {
-        return [[{ code: "technician", name: "Technician" }], []];
+        return [[
+          { code: "admin", name: "Admin" },
+          { code: "store", name: "Store" },
+          { code: "user", name: "User" },
+          { code: "head_technician", name: "Head Technician" },
+          { code: "technician", name: "Technician" },
+          { code: "intern", name: "Intern" },
+        ], []];
       }
       if (query.includes("SELECT setting_value AS value FROM site_settings")) return [[{ value: "1" }], []];
       return [[], []];
@@ -97,6 +106,9 @@ describe("/api/staff/users collection", () => {
     expect(body.users).toHaveLength(2);
     expect(body.users.map((user: { active: number }) => user.active)).toEqual([1, 0]);
     expect(body.users[1].suspendedAt).toBe("2026-01-01");
+    expect(body.roles.map((role: { code: string }) => role.code)).toEqual([
+      "admin", "store", "user", "head_technician", "technician", "intern",
+    ]);
     expect(JSON.stringify(body)).not.toContain("password_hash");
     const query = mocks.execute.mock.calls.find(
       ([sql]) => typeof sql === "string" && sql.includes("SELECT u.id,u.username,u.email"),
@@ -120,7 +132,7 @@ describe("/api/staff/users collection", () => {
       "SELECT id FROM roles WHERE code=? AND is_active=1 LIMIT 1",
       ["technician"],
     );
-    expect(mocks.hashPassword).toHaveBeenCalledWith("a-secure-password");
+    expect(mocks.hashPassword).toHaveBeenCalledWith("AsecurePass12345");
     expect(mocks.connection.execute).toHaveBeenCalledWith(
       expect.stringContaining("INSERT INTO users"),
       expect.arrayContaining(["new.worker", "worker@example.test", "New Worker", "123456", "hashed-password", "technician-role-id"]),
@@ -129,6 +141,60 @@ describe("/api/staff/users collection", () => {
       mocks.connection, actorId, "user.created", "user", expect.any(String), { role: "technician" },
     );
     expect(mocks.connection.commit).toHaveBeenCalledOnce();
+  });
+
+  it.each([8, 12, 16])("allows Admin to create a user with a %i-character password", async length => {
+    const { POST } = await import("@/app/api/staff/users/route");
+    const password = "x".repeat(length);
+
+    const response = await POST(createRequest(true, mocks.createRoleCode, password));
+
+    expect(response.status).toBe(201);
+    expect(mocks.hashPassword).toHaveBeenCalledWith(password);
+  });
+
+  it.each([7, 17])("rejects a %i-character new account password", async length => {
+    const { POST } = await import("@/app/api/staff/users/route");
+
+    const response = await POST(createRequest(true, mocks.createRoleCode, "x".repeat(length)));
+
+    expect(response.status).toBe(400);
+    expect(await response.json()).toEqual({
+      error: "ตรวจสอบชื่อผู้ใช้ อีเมล ชื่อที่แสดง บทบาท และรหัสผ่าน 8–16 ตัวอักษร",
+    });
+    expect(mocks.hashPassword).not.toHaveBeenCalled();
+    expect(mocks.getConnection).not.toHaveBeenCalled();
+  });
+
+  it("allows Admin to create an Intern account by looking up its role code", async () => {
+    mocks.createRoleCode = "intern";
+    const { POST } = await import("@/app/api/staff/users/route");
+
+    const request = new Request("http://localhost/api/staff/users", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "x-csrf-token": csrfToken },
+      body: JSON.stringify({
+        username: "new.intern",
+        email: "intern@example.test",
+        displayName: "New Intern",
+        password: "AsecurePass12345",
+        role: "intern",
+      }),
+    });
+    const response = await POST(request);
+
+    expect(response.status).toBe(201);
+    expect(mocks.execute).toHaveBeenCalledWith(
+      "SELECT id FROM roles WHERE code=? AND is_active=1 LIMIT 1",
+      ["intern"],
+    );
+    expect(mocks.connection.execute).toHaveBeenCalledWith(
+      expect.stringContaining("INSERT INTO users"),
+      expect.arrayContaining(["new.intern", "intern@example.test", "New Intern", "hashed-password", "intern-role-id"]),
+    );
+    expect(mocks.writeAuditLog).toHaveBeenCalledWith(
+      mocks.connection, actorId, "user.created", "user", expect.any(String), { role: "intern" },
+    );
   });
 
   it("denies Intern from creating users even when User Allow is projected", async () => {

@@ -116,7 +116,8 @@ export function isAssignedItemWriter(
   userId: string,
   item: ItemProgressScope,
 ): boolean {
-  if (role !== "technician" && role !== "user") return true;
+  if (role === "head_technician") return true;
+  if (role !== "technician") return false;
   const normalizedUserId = userId.toLowerCase();
   return [item.mainAssigneeId, item.assistantAssigneeId]
     .some((assigneeId) => assigneeId?.toLowerCase() === normalizedUserId);

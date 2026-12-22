@@ -1,8 +1,11 @@
 import { readFileSync } from "node:fs";
 import { runInNewContext } from "node:vm";
+import { JSDOM } from "jsdom";
 import { describe, expect, it, vi } from "vitest";
 
 const profileSource = readFileSync(new URL("../../public/js/profile.js", import.meta.url), "utf8");
+const profilePage = readFileSync(new URL("../../public/Profile.html", import.meta.url), "utf8");
+const passwordLengthError = "รหัสผ่านต้องมีความยาว 8–16 ตัวอักษร";
 
 type FakeEvent = { preventDefault?: () => void };
 type FakeListener = (event: FakeEvent) => unknown;
@@ -62,7 +65,7 @@ const elementIds = [
   "changePasswordButton",
 ];
 
-const makeUser = (displayName: string) => ({
+const makeUser = (displayName: string, role = "user") => ({
   id: "user-1",
   username: "user1",
   email: "user@example.test",
@@ -70,7 +73,7 @@ const makeUser = (displayName: string) => ({
   displayName,
   firstName: displayName,
   lastName: "",
-  role: "user",
+  role,
   avatar: "/avatar.png",
   avatarStyle: "circle",
 });
@@ -96,12 +99,14 @@ function createProfile(
     logout: vi.fn(),
   };
   const AppDialogs = { confirm: vi.fn(async () => true), alert: vi.fn(async () => {}) };
+  const AppShell = { mount: vi.fn(async () => {}), showError: vi.fn() };
   const context = {
     document,
     window: { location: { reload: vi.fn() } },
     AppAuth,
     AppApi: { users },
     AppDialogs,
+    AppShell,
     FileReader: class {},
   };
   runInNewContext(profileSource, context);
@@ -118,6 +123,59 @@ function createProfile(
 }
 
 describe("Profile client session and form behavior", () => {
+  it("sets matching password bounds on the new and confirmation fields", () => {
+    const document = new JSDOM(profilePage).window.document;
+
+    for (const id of ["newPasswordInput", "confirmPasswordInput"]) {
+      const input = document.getElementById(id)!;
+      expect(input.getAttribute("minlength")).toBe("8");
+      expect(input.getAttribute("maxlength")).toBe("16");
+    }
+    expect(document.querySelector("label[for='newPasswordInput']")?.textContent)
+      .toContain("8–16 ตัวอักษร");
+  });
+
+  it("hides every Profile mutation action for Intern while keeping read-only data visible", async () => {
+    const intern = makeUser("Intern Name", "intern");
+    const profile = createProfile(async () => ({ user: intern }));
+
+    await profile.start();
+
+    expect(profile.elements.get("profileInfo")?.hidden).toBe(false);
+    expect(profile.elements.get("profileName")?.textContent).toBe("Intern Name");
+    expect(profile.elements.get("editProfileButton")?.hidden).toBe(true);
+    expect(profile.elements.get("profilePhotoControl")?.hidden).toBe(true);
+    expect(profile.elements.get("profileImageInput")?.hidden).toBe(true);
+    expect(profile.elements.get("profilePasswordForm")?.hidden).toBe(true);
+  });
+
+  it("keeps Profile mutation actions visible for non-Intern roles", async () => {
+    for (const role of ["admin", "store", "head_technician", "technician", "user"]) {
+      const profile = createProfile(async () => ({ user: makeUser(`${role} Name`, role) }));
+
+      await profile.start();
+
+      expect(profile.elements.get("editProfileButton")?.hidden).toBe(false);
+      expect(profile.elements.get("profilePhotoControl")?.hidden).toBe(false);
+      expect(profile.elements.get("profileImageInput")?.hidden).toBe(false);
+      expect(profile.elements.get("profilePasswordForm")?.hidden).toBe(false);
+    }
+  });
+
+  it("does not submit Profile mutations for Intern", async () => {
+    const users = vi.fn(async () => new Response(JSON.stringify({ ok: true }), { status: 200 }));
+    const profile = createProfile(
+      async () => ({ user: makeUser("Intern Name", "intern") }),
+      users,
+    );
+
+    await profile.start();
+    await profile.elements.get("profileForm")?.trigger("submit", { preventDefault: vi.fn() });
+    await profile.elements.get("profilePasswordForm")?.trigger("submit", { preventDefault: vi.fn() });
+
+    expect(users).not.toHaveBeenCalled();
+  });
+
   it.each([null, makeUser("Cached Name")])("loads server profile with cache=%s", async (cachedUser) => {
     const serverUser = makeUser("Server Name");
     const profile = createProfile(async () => ({ user: serverUser }), undefined, cachedUser);
@@ -195,5 +253,49 @@ describe("Profile client session and form behavior", () => {
 
     expect(profile.elements.get("profileMessage")?.textContent).toBe("profile API unavailable");
     expect(profile.AppAuth.logout).not.toHaveBeenCalled();
+  });
+
+  it.each([7, 17])("rejects a %i-character new password in the client", async length => {
+    const users = vi.fn(async () => new Response(JSON.stringify({ ok: true }), { status: 200 }));
+    const profile = createProfile(async () => ({ user: makeUser("Server Name") }), users);
+    await profile.start();
+
+    profile.elements.get("currentPasswordInput")!.value = "legacy-password-over-16";
+    profile.elements.get("newPasswordInput")!.value = "x".repeat(length);
+    profile.elements.get("confirmPasswordInput")!.value = "x".repeat(length);
+    await profile.elements.get("profilePasswordForm")?.trigger("submit", { preventDefault: vi.fn() });
+
+    expect(profile.elements.get("profileMessage")?.textContent).toBe(passwordLengthError);
+    expect(users).not.toHaveBeenCalled();
+  });
+
+  it.each([8, 12, 16])("submits a %i-character password with a legacy current password", async length => {
+    const users = vi.fn(async () => new Response(JSON.stringify({ ok: true }), { status: 200 }));
+    const profile = createProfile(async () => ({ user: makeUser("Server Name") }), users);
+    await profile.start();
+    const currentPassword = "legacy-password-over-16";
+    const newPassword = "x".repeat(length);
+
+    profile.elements.get("currentPasswordInput")!.value = currentPassword;
+    profile.elements.get("newPasswordInput")!.value = newPassword;
+    profile.elements.get("confirmPasswordInput")!.value = newPassword;
+    await profile.elements.get("profilePasswordForm")?.trigger("submit", { preventDefault: vi.fn() });
+
+    expect(users).toHaveBeenCalledWith("changePassword", { currentPassword, newPassword });
+  });
+
+  it("rejects mismatched password confirmation in the client", async () => {
+    const users = vi.fn(async () => new Response(JSON.stringify({ ok: true }), { status: 200 }));
+    const profile = createProfile(async () => ({ user: makeUser("Server Name") }), users);
+    await profile.start();
+
+    profile.elements.get("currentPasswordInput")!.value = "current-password";
+    profile.elements.get("newPasswordInput")!.value = "password8";
+    profile.elements.get("confirmPasswordInput")!.value = "password9";
+    await profile.elements.get("profilePasswordForm")?.trigger("submit", { preventDefault: vi.fn() });
+
+    expect(profile.elements.get("profileMessage")?.textContent)
+      .toBe("รหัสผ่านใหม่และการยืนยันไม่ตรงกัน");
+    expect(users).not.toHaveBeenCalled();
   });
 });

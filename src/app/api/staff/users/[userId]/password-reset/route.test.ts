@@ -66,7 +66,7 @@ describe("POST /api/staff/users/[userId]/password-reset rate limit", () => {
     expect(response.status).toBe(429);
     expect(response.headers.get("Retry-After")).toBe("900");
     expect(getRateLimitKey).toHaveBeenCalledWith("staff-password-reset", `${actorId}:${targetId}`);
-    expect(consumeRateLimitAttempt).toHaveBeenCalledWith("rate-key", 5);
+    expect(consumeRateLimitAttempt).toHaveBeenCalledWith("rate-key", 5, "account");
     expect(mocks.execute).not.toHaveBeenCalled();
   });
 });

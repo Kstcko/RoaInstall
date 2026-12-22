@@ -53,3 +53,31 @@ id_ed25519*
 *.backup
 *.old
 *.orig
+
+# Accidental root-level artifacts
+/\([{]
+/.s-main')
+/\[
+/\[\]
+/\[key
+/[{]
+/dom.window.document.addEventListener(DOMContentLoaded
+/key))
+/key)).toEqual(\[profile\])
+/link.getAttribute(href)))
+/main')
+/part\[0\]).join('')
+/permissions
+/permissions\[permission
+/permissions\[permission\]
+/renderItem(task
+/setTimeout(resolve
+/string
+/String(record.id)
+/TaskStore.hasPermission('jobs.view')
+/tatus --short
+/true
+/type
+/typeof
+/undefined
+/void

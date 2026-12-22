@@ -48,6 +48,12 @@ function createAuth(pathname: string, search = "", sessionUser: unknown = null) 
 }
 
 describe("client authentication routing", () => {
+  it("exposes authentication helpers on window for the shared App Shell", () => {
+    const auth = createAuth("/install");
+
+    expect(runInContext("window.AppAuth.getCurrentUser()", auth.vmContext)).toBeNull();
+  });
+
   it("checks the server session on rewritten protected paths", async () => {
     const auth = createAuth("/install/new", "?filter=waiting");
     const allowed = await runInContext("AppAuth.requireProtectedPage()", auth.vmContext);
@@ -100,6 +106,27 @@ describe("client authentication routing", () => {
   it("rejects external post-login destinations", () => {
     const auth = createAuth("/login", "?returnTo=https%3A%2F%2Fevil.example");
 
-    expect(runInContext("AppAuth.getLoginDestination()", auth.vmContext)).toBe("/profile");
+    expect(runInContext("AppAuth.getLoginDestination()", auth.vmContext)).toBe("/install");
+  });
+
+  it("uses the role-aware Dashboard as the default after successful login", () => {
+    const auth = createAuth("/login");
+
+    expect(runInContext("AppAuth.getLoginDestination()", auth.vmContext)).toBe("/install");
+  });
+
+  it("preserves a protected return destination after login", () => {
+    const auth = createAuth("/login", "?returnTo=%2Finstall%3Ffilter%3Dwaiting");
+
+    expect(runInContext("AppAuth.getLoginDestination()", auth.vmContext)).toBe("/install?filter=waiting");
+  });
+
+  it("does not protect the root route from its Login rewrite", async () => {
+    const auth = createAuth("/");
+    const allowed = await runInContext("AppAuth.requireProtectedPage()", auth.vmContext);
+
+    expect(allowed).toBe(true);
+    expect(auth.fetch).not.toHaveBeenCalled();
+    expect(auth.replace).not.toHaveBeenCalled();
   });
 });

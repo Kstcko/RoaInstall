@@ -108,16 +108,16 @@ async function requireProtectedPage() {
 // เลือกหน้าปลายทางหลังเข้าสู่ระบบจาก URL ที่ร้องขอไว้
 function getLoginDestination() {
   const requestedPage = new URLSearchParams(window.location.search).get('returnTo');
-  if (!requestedPage) return '/profile';
+  if (!requestedPage) return '/install';
   try {
     const destination = new URL(requestedPage, window.location.origin);
     if (destination.origin === window.location.origin && protectedPages.has(destination.pathname)) {
       return `${destination.pathname}${destination.search}${destination.hash}`;
     }
   } catch {
-    return '/profile';
+    return '/install';
   }
-  return '/profile';
+  return '/install';
 }
 
 const AppAuth = {
@@ -128,3 +128,4 @@ const AppAuth = {
   requireProtectedPage,
   getLoginDestination
 };
+window.AppAuth = AppAuth;

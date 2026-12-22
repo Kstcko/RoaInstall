@@ -55,9 +55,20 @@ export async function POST(request: Request) {
         ? null
         : getRateLimitKey("login-unknown", identifier);
     const limits = [
-      ...(accountKey ? [{ key: accountKey, maxAttempts: MAX_LOGIN_ATTEMPTS, clearOnSuccess: true, scope: "email" as const }] : []),
+      ...(accountKey ? [{
+        key: accountKey,
+        maxAttempts: MAX_LOGIN_ATTEMPTS,
+        clearOnSuccess: true,
+        scope: "email" as const,
+        bucketScope: candidate ? "account" as const : "email" as const,
+      }] : []),
       ...(clientIp
-        ? [{ key: getRateLimitKey("login-ip", clientIp), maxAttempts: MAX_IP_LOGIN_ATTEMPTS, scope: "ip" as const }]
+        ? [{
+          key: getRateLimitKey("login-ip", clientIp),
+          maxAttempts: MAX_IP_LOGIN_ATTEMPTS,
+          scope: "ip" as const,
+          bucketScope: "ip" as const,
+        }]
         : []),
     ];
     stage = "password_verification";

@@ -46,6 +46,24 @@
   box-shadow: var(--n-shadow-sm);
 }
 
+.work-section {
+  min-width: 0;
+  margin: 0 0 1.25rem;
+  padding: 1.25rem;
+  border: 1px solid var(--n-border);
+  border-radius: 8px;
+}
+
+.work-section legend {
+  float: none;
+  width: auto;
+  margin: 0;
+  padding: 0 .4rem;
+  color: var(--n-navy);
+  font-size: .95rem;
+  font-weight: 700;
+}
+
 .work-row {
   display: grid;
   grid-template-columns: 1fr 1fr;

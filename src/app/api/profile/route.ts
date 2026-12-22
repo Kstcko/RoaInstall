@@ -5,7 +5,7 @@ import { getDatabase } from "@/lib/db";
 import { readJsonObject } from "@/lib/request";
 import { writeAuditLog } from "@/lib/audit";
 import { validateCsrfToken } from "@/lib/csrf";
-import { clearFailedAttempts, getRateLimitKey, isRateLimited, recordFailedAttempt } from "@/lib/rate-limit";
+import { getRateLimitKey, runRateLimitedAttemptInTransaction } from "@/lib/rate-limit";
 
 const AVATAR_LIMIT = 2 * 1024 * 1024;
 const AVATAR_BASE64_LIMIT = 4 * Math.ceil(AVATAR_LIMIT / 3);
@@ -43,9 +43,9 @@ async function updateProfile(request: Request) {
     if ((displayName !== undefined && (!displayName || displayName.length > 160)) ||
         (email !== undefined && (email.length > 254 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email))) ||
         (phone !== undefined && (typeof phone !== "string" || phone.length > 30 || !/^[0-9+(). -]*$/.test(phone))) ||
-        (passwordChange && (!currentPassword || newPassword.length < 12 || newPassword.length > 256)) ||
+        (passwordChange && (!currentPassword || newPassword.length < 8 || newPassword.length > 16)) ||
         (displayName === undefined && email === undefined && phone === undefined && avatar === undefined && !passwordChange)) {
-      return NextResponse.json({ error: "กรุณาตรวจสอบชื่อที่แสดงและรหัสผ่าน (รหัสผ่านใหม่อย่างน้อย 12 ตัวอักษร)" }, { status: 400 });
+      return NextResponse.json({ error: "กรุณาตรวจสอบชื่อที่แสดงและรหัสผ่านใหม่ต้องมีความยาว 8–16 ตัวอักษร" }, { status: 400 });
     }
     if (avatar !== undefined) {
       const match = /^data:image\/(?:jpeg|png|webp|gif);base64,([A-Za-z0-9+/]+={0,2})$/.exec(avatar);
@@ -80,18 +80,27 @@ async function updateProfile(request: Request) {
         return NextResponse.json({ error: "กรุณายืนยันรหัสผ่านปัจจุบันก่อนเปลี่ยนอีเมลหรือเบอร์โทรศัพท์" }, { status: 400 });
       }
       if (passwordChange || contactChanged) {
-        // จำกัดจำนวนครั้งที่ทายรหัสผ่านปัจจุบัน เพื่อกันการทายซ้ำ ๆ
         const rateKey = getRateLimitKey("profile-password", actor.id);
-        if (await isRateLimited(rateKey)) {
+        const passwordAttempt = await runRateLimitedAttemptInTransaction(
+          connection,
+          [{
+            key: rateKey,
+            maxAttempts: 5,
+            scope: "email",
+            bucketScope: "account",
+          }],
+          async () => (await verifyPassword(currentPassword, account.passwordHash)) ? account : null,
+          { emailAttempted: rateKey },
+          "profile_password_failed",
+        );
+        if (passwordAttempt.status === "limited") {
           await connection.rollback();
           return NextResponse.json({ error: "ทายรหัสผ่านผิดหลายครั้ง กรุณารอ 15 นาทีแล้วลองใหม่" }, { status: 429, headers: { "Retry-After": "900" } });
         }
-        if (!(await verifyPassword(currentPassword, account.passwordHash))) {
-          await recordFailedAttempt(rateKey, 5);
-          await connection.rollback();
+        if (passwordAttempt.status === "invalid") {
+          await connection.commit();
           return NextResponse.json({ error: "รหัสผ่านปัจจุบันไม่ถูกต้อง" }, { status: 401 });
         }
-        await clearFailedAttempts(rateKey);
       }
       const updates: string[] = [];
       const values: (string | null)[] = [];

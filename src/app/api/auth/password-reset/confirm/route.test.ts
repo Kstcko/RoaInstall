@@ -39,14 +39,32 @@ describe("POST /api/auth/password-reset/confirm", () => {
     mockGetDatabase.mockClear();
   });
 
-  async function postToken(value = token) {
+  async function postToken(value = token, password = "AsecurePass12345") {
     const { POST } = await import("@/app/api/auth/password-reset/confirm/route");
     return POST(new Request("http://localhost/api/auth/password-reset/confirm", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ token: value, password: "a-secure-new-password" }),
+      body: JSON.stringify({ token: value, password }),
     }));
   }
+
+  it.each([7, 17])("rejects a %i-character reset password before database access", async length => {
+    const response = await postToken(token, "x".repeat(length));
+
+    expect(response.status).toBe(400);
+    expect(await response.json()).toEqual({ error: "รหัสผ่านต้องมีความยาว 8–16 ตัวอักษร" });
+    expect(mockGetDatabase).not.toHaveBeenCalled();
+  });
+
+  it.each([8, 12, 16])("accepts a %i-character reset password", async length => {
+    mockExecute.mockResolvedValueOnce([[{ userId: "user-1" }], []]);
+
+    const response = await postToken(token, "x".repeat(length));
+
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual({ ok: true });
+    expect(mockConnection.commit).toHaveBeenCalledOnce();
+  });
 
   it.each(["expired", "already-used"])("rejects a %s reset token", async () => {
     const response = await postToken();

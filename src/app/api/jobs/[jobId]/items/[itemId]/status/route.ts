@@ -15,8 +15,8 @@ export async function PATCH(request: Request, context: Context) {
   try {
     const user = await getCurrentUser();
     if (!user) return NextResponse.json({ error: "กรุณาเข้าสู่ระบบ" }, { status: 401 });
-    if (user.role === "technician") {
-      return NextResponse.json({ error: "Technician ไม่สามารถเปลี่ยนสถานะ S/N ได้" }, { status: 403 });
+    if (!["head_technician", "technician"].includes(user.role)) {
+      return NextResponse.json({ error: "เฉพาะ Head Technician และ Technician เท่านั้นที่เปลี่ยนสถานะ S/N ได้" }, { status: 403 });
     }
     await requirePermission(user.id, "jobs.change_status");
 
@@ -84,7 +84,7 @@ export async function PATCH(request: Request, context: Context) {
 
       const assigned = [item.mainAssigneeId, item.assistantAssigneeId]
         .some((assigneeId) => assigneeId?.toLowerCase() === user.id.toLowerCase());
-      if (["technician", "user"].includes(user.role) && !assigned) {
+      if (user.role === "technician" && !assigned) {
         await connection.rollback();
         return NextResponse.json({ error: "ไม่มีสิทธิ์เปลี่ยนสถานะรายการนี้" }, { status: 403 });
       }

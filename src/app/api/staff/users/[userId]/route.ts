@@ -2,12 +2,80 @@
 import { NextResponse } from "next/server";
 import { getCurrentUser } from "@/lib/auth";
 import { getDatabase } from "@/lib/db";
-import { requirePermission } from "@/lib/permissions";
+import {
+  isAssignableAssistantRoleCode,
+  isAssignableRoleCode,
+  requirePermission,
+} from "@/lib/permissions";
 import { readJsonObject } from "@/lib/request";
 import { writeAuditLog } from "@/lib/audit";
 import { validateCsrfToken } from "@/lib/csrf";
+import type { PoolConnection } from "mysql2/promise";
+import {
+  isActiveAssignmentUser,
+  lockAssignmentUsersInOrder,
+  saveItemAssignment,
+} from "@/lib/item-assignments";
 
 type RouteContext = { params: Promise<{ userId: string }> };
+
+async function removeActiveItemAssignments(
+  connection: PoolConnection,
+  userId: string,
+  actorId: string,
+) {
+  const [jobRows] = await connection.execute(
+    `SELECT DISTINCT j.id
+     FROM install_jobs j
+     JOIN install_job_items i ON i.job_id=j.id
+     LEFT JOIN item_assignments ia ON ia.item_id=i.id
+     WHERE j.deleted_at IS NULL AND i.deleted_at IS NULL
+       AND (COALESCE(ia.main_assignee_id,i.assigned_user_id)=? OR ia.assistant_assignee_id=?)
+     ORDER BY j.id`,
+    [userId, userId],
+  );
+  const jobIds = [...new Set((jobRows as { id: string }[]).map((job) => job.id.toLowerCase()))].sort();
+
+  for (const jobId of jobIds) {
+    const [lockedJobs] = await connection.execute(
+      "SELECT id,status FROM install_jobs WHERE id=? AND deleted_at IS NULL FOR UPDATE",
+      [jobId],
+    );
+    const job = (lockedJobs as { id: string; status: string }[])[0];
+    if (!job) continue;
+
+    const [itemRows] = await connection.execute(
+      `SELECT i.id,i.serial_number AS serialNumber,
+        COALESCE(ia.main_assignee_id,i.assigned_user_id) AS mainAssigneeId,
+        ia.assistant_assignee_id AS assistantAssigneeId
+       FROM install_job_items i
+       LEFT JOIN item_assignments ia ON ia.item_id=i.id
+       JOIN install_jobs j ON j.id=i.job_id
+       WHERE i.job_id=? AND i.deleted_at IS NULL AND j.deleted_at IS NULL
+         AND (COALESCE(ia.main_assignee_id,i.assigned_user_id)=? OR ia.assistant_assignee_id=?)
+       ORDER BY i.id FOR UPDATE`,
+      [jobId, userId, userId],
+    );
+    for (const item of itemRows as {
+      id: string;
+      serialNumber: string;
+      mainAssigneeId: string | null;
+      assistantAssigneeId: string | null;
+    }[]) {
+      const mainAssigneeId = item.mainAssigneeId?.toLowerCase() ?? null;
+      const assistantAssigneeId = item.assistantAssigneeId?.toLowerCase() ?? null;
+      const removingMain = mainAssigneeId === userId;
+      if (!removingMain && assistantAssigneeId !== userId) continue;
+
+      await saveItemAssignment(connection, item.id, item.serialNumber, {
+        mainAssigneeId: removingMain ? null : item.mainAssigneeId,
+        assistantAssigneeId: removingMain
+          ? null
+          : assistantAssigneeId === userId ? null : item.assistantAssigneeId,
+      }, actorId);
+    }
+  }
+}
 
 export async function PATCH(request: Request, context: RouteContext) {
   try {
@@ -54,38 +122,119 @@ export async function PATCH(request: Request, context: RouteContext) {
     const connection = await db.getConnection();
     try {
       await connection.beginTransaction();
-      const [accountRows] = await connection.execute(
-        `SELECT u.role_id AS roleId,u.email,u.is_active AS active,u.suspended_at AS suspendedAt,
-          u.deleted_at AS deletedAt,r.code AS role
-         FROM users u JOIN roles r ON r.id=u.role_id WHERE u.id=? FOR UPDATE`,
-        [userId],
+      const needsAssignmentTransition = active === false || roleCode !== undefined;
+      let replacementSupervisorIds: string[] = [];
+      if (needsAssignmentTransition) {
+        const [candidateRows] = await connection.execute(
+          `SELECT u.id FROM users u JOIN roles r ON r.id=u.role_id
+           WHERE u.id<>? AND u.is_active=1 AND u.suspended_at IS NULL AND u.deleted_at IS NULL
+             AND r.is_active=1 AND r.code='head_technician'
+           ORDER BY u.id`,
+          [userId],
+        );
+        replacementSupervisorIds = (candidateRows as { id: string }[]).map((candidate) => candidate.id.toLowerCase());
+      }
+      const lockedAssignmentUsers = await lockAssignmentUsersInOrder(
+        connection,
+        [userId, ...replacementSupervisorIds],
       );
-      const account = (accountRows as {
-        roleId: string;
-        email: string;
-        active: number;
-        suspendedAt: string | null;
-        deletedAt: string | null;
-        role: string;
-      }[])[0];
-      if (!account || account.deletedAt) {
+      const lockedAccount = lockedAssignmentUsers.get(userId.toLowerCase());
+      if (!lockedAccount) {
         await connection.rollback();
         return NextResponse.json({ error: "ไม่พบบัญชีผู้ใช้" }, { status: 404 });
       }
+      const [accountRows] = await connection.execute(
+        `SELECT email
+         FROM users WHERE id=? FOR UPDATE`,
+        [userId],
+      );
+      const accountDetails = (accountRows as { email: string }[])[0];
+      if (!accountDetails || lockedAccount.deletedAt) {
+        await connection.rollback();
+        return NextResponse.json({ error: "ไม่พบบัญชีผู้ใช้" }, { status: 404 });
+      }
+      const account = {
+        roleId: lockedAccount.roleId,
+        email: accountDetails.email,
+        active: Number(lockedAccount.isActive),
+        suspendedAt: lockedAccount.suspendedAt,
+        deletedAt: lockedAccount.deletedAt,
+      };
+      const accountRole = lockedAccount.roleCode;
+      if (!accountRole) {
+        await connection.rollback();
+        return NextResponse.json({ error: "บทบาทของบัญชีไม่ถูกต้อง" }, { status: 409 });
+      }
 
       let nextRoleId = account.roleId;
+      let nextRoleCode = accountRole;
       if (roleCode !== undefined) {
-        const [roleRows] = await connection.execute("SELECT id FROM roles WHERE code=? AND is_active=1 LIMIT 1", [roleCode]);
-        const role = (roleRows as { id: string }[])[0];
+        const [roleRows] = await connection.execute("SELECT id,code FROM roles WHERE code=? AND is_active=1 LIMIT 1", [roleCode]);
+        const role = (roleRows as { id: string; code: string }[])[0];
         if (!role) {
           await connection.rollback();
           return NextResponse.json({ error: "ไม่พบบทบาทที่ใช้งานได้" }, { status: 400 });
         }
         nextRoleId = role.id;
+        nextRoleCode = role.code;
+      }
+
+      const leavingHeadTechnician = accountRole === "head_technician" &&
+        (active === false || nextRoleId !== account.roleId);
+      if (leavingHeadTechnician) {
+        const [supervisedJobs] = await connection.execute(
+          `SELECT id,job_number AS jobNumber
+           FROM install_jobs WHERE supervisor_id=? AND deleted_at IS NULL
+           ORDER BY id FOR UPDATE`,
+          [userId],
+        );
+        const jobs = supervisedJobs as { id: string; jobNumber: string }[];
+        if (jobs.length > 0) {
+          const replacementSupervisor = replacementSupervisorIds
+            .map((id) => lockedAssignmentUsers.get(id))
+            .find((candidate) =>
+              isActiveAssignmentUser(candidate) && candidate.roleCode === "head_technician",
+            );
+          if (!replacementSupervisor) {
+            await connection.rollback();
+            return NextResponse.json(
+              { error: "ไม่พบหัวหน้าช่างที่ใช้งานได้เพื่อรับมอบหมาย SO ก่อนระงับหรือเปลี่ยนบทบาท" },
+              { status: 409 },
+            );
+          }
+          for (const job of jobs) {
+            await connection.execute(
+              "UPDATE install_jobs SET supervisor_id=?,updated_by=? WHERE id=?",
+              [replacementSupervisor.id, actor.id, job.id],
+            );
+            await writeAuditLog(
+              connection,
+              actor.id,
+              "job.supervisor_reassigned",
+              "install_job",
+              job.id,
+              {
+                jobNumber: job.jobNumber,
+                oldSupervisorId: userId,
+                newSupervisorId: replacementSupervisor.id,
+              },
+            );
+          }
+        }
+      }
+
+      const hadAssignmentRole = isAssignableRoleCode(accountRole) ||
+        isAssignableAssistantRoleCode(accountRole);
+      const keepsAssignmentRole = isAssignableRoleCode(nextRoleCode) &&
+        isAssignableAssistantRoleCode(nextRoleCode);
+      const leavingAssignmentRole = hadAssignmentRole &&
+        (active === false || (roleCode !== undefined && !keepsAssignmentRole));
+      if (leavingAssignmentRole) {
+        await removeActiveItemAssignments(connection, userId.toLowerCase(), actor.id);
       }
 
       const currentlyActiveAdmin = account.active === 1 && !account.suspendedAt && !account.deletedAt;
-      const demotingAdmin = account.role === "admin" && currentlyActiveAdmin &&
+      const demotingAdmin = accountRole === "admin" && currentlyActiveAdmin &&
         (active === false || nextRoleId !== account.roleId);
       if (demotingAdmin) {
         await connection.execute("SELECT id FROM roles WHERE code='admin' FOR UPDATE");

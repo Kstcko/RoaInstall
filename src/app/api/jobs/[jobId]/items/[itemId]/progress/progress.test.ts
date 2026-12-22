@@ -191,13 +191,13 @@ describe("Item Progress API", () => {
     });
   });
 
-  it("allows Admin and Head Technician to perform Progress CRUD and Restore", async () => {
+  it("allows Head Technician to perform Progress CRUD and Restore", async () => {
     const { POST } = await import("@/app/api/jobs/[jobId]/items/[itemId]/progress/route");
     const { PATCH: update, DELETE } = await import("@/app/api/jobs/[jobId]/items/[itemId]/progress/[progressId]/route");
     const { PATCH: changeStatus } = await import("@/app/api/jobs/[jobId]/items/[itemId]/progress/[progressId]/status/route");
     const { PATCH: restore } = await import("@/app/api/jobs/[jobId]/items/[itemId]/progress/[progressId]/restore/route");
 
-    for (const role of ["admin", "head_technician"]) {
+    for (const role of ["head_technician"]) {
       currentAssignedUserId = null;
       currentStatus = "progress";
       setCurrentUser(role);
@@ -310,19 +310,58 @@ describe("Item Progress API", () => {
     );
   });
 
-  it("denies Intern writes even when the permission lookup is attempted", async () => {
-    setCurrentUser("intern");
-    mocks.permissionGrants["intern:progress.create"] = 1;
+  it.each(["admin", "store", "user", "intern"])(
+    "hard-denies %s from every Progress mutation despite permission grants",
+    async (role) => {
+      setCurrentUser(role);
+      for (const permission of [
+        "progress.create",
+        "progress.update",
+        "progress.delete",
+        "progress.restore",
+        "progress.change_status",
+      ]) {
+        mocks.permissionGrants[`${role}:${permission}`] = 1;
+      }
+
+      const { POST } = await import("@/app/api/jobs/[jobId]/items/[itemId]/progress/route");
+      const { PATCH: update, DELETE } = await import("@/app/api/jobs/[jobId]/items/[itemId]/progress/[progressId]/route");
+      const { PATCH: changeStatus } = await import("@/app/api/jobs/[jobId]/items/[itemId]/progress/[progressId]/status/route");
+      const { PATCH: restore } = await import("@/app/api/jobs/[jobId]/items/[itemId]/progress/[progressId]/restore/route");
+
+      const responses = await Promise.all([
+        POST(request("POST", { task_name: "Install OS" }), context()),
+        update(request("PATCH", { task_name: "Updated" }), context()),
+        DELETE(request("DELETE"), context()),
+        changeStatus(request("PATCH", { status: "done" }), context()),
+        restore(request("PATCH"), context()),
+      ]);
+
+      expect(responses.map((response) => response.status)).toEqual([403, 403, 403, 403, 403]);
+      expect(mocks.getConnection).not.toHaveBeenCalled();
+    },
+  );
+
+  it("keeps Store and User from Progress create/restore despite grants", async () => {
     const { POST } = await import("@/app/api/jobs/[jobId]/items/[itemId]/progress/route");
+    const { PATCH: restore } = await import("@/app/api/jobs/[jobId]/items/[itemId]/progress/[progressId]/restore/route");
 
-    const response = await POST(request("POST", { task_name: "Install OS" }), context());
-
-    expect(response.status).toBe(403);
-    expect(hasPermissionLookup("progress.create")).toBe(true);
+    for (const role of ["store", "user"]) {
+      setCurrentUser(role);
+      mocks.permissionGrants[`${role}:progress.create`] = 1;
+      mocks.permissionGrants[`${role}:progress.restore`] = 1;
+      const createResponse = await POST(request("POST", { task_name: "Inventory check" }), context());
+      const restoreResponse = await restore(
+        request("PATCH", undefined, `progress/${progressId}/restore`),
+        context({ progressId }),
+      );
+      expect(createResponse.status).toBe(403);
+      expect(restoreResponse.status).toBe(403);
+    }
     expect(mocks.getConnection).not.toHaveBeenCalled();
   });
 
-  it("uses effective permission checks for Store and Legacy users", async () => {
+  it("hard-denies Store and User from Progress create despite permission grants", async () => {
     const { POST } = await import("@/app/api/jobs/[jobId]/items/[itemId]/progress/route");
 
     setCurrentUser("store");
@@ -331,7 +370,7 @@ describe("Item Progress API", () => {
 
     mocks.permissionGrants["store:progress.create"] = 1;
     const storeAllowed = await POST(request("POST", { task_name: "Inventory check" }), context());
-    expect(storeAllowed.status).toBe(201);
+    expect(storeAllowed.status).toBe(403);
 
     setCurrentUser("user");
     const legacyDenied = await POST(request("POST", { task_name: "Install OS" }), context());
@@ -339,8 +378,8 @@ describe("Item Progress API", () => {
 
     mocks.permissionGrants["user:progress.create"] = 1;
     const legacyResponse = await POST(request("POST", { task_name: "Install OS" }), context());
-    expect(legacyResponse.status).toBe(201);
-    expect(hasPermissionLookup("progress.create")).toBe(true);
+    expect(legacyResponse.status).toBe(403);
+    expect(mocks.getConnection).not.toHaveBeenCalled();
   });
 
   it("rejects missing sessions on every endpoint", async () => {
@@ -371,7 +410,7 @@ describe("Item Progress API", () => {
     const { PATCH: update, DELETE } = await import("@/app/api/jobs/[jobId]/items/[itemId]/progress/[progressId]/route");
     const { PATCH: changeStatus } = await import("@/app/api/jobs/[jobId]/items/[itemId]/progress/[progressId]/status/route");
     const { PATCH: restore } = await import("@/app/api/jobs/[jobId]/items/[itemId]/progress/[progressId]/restore/route");
-    setCurrentUser("admin");
+    setCurrentUser("technician");
 
     const responses = await Promise.all([
       POST(request("POST", { task_name: "Install OS" }, "progress", "wrong-token"), context()),
@@ -495,7 +534,7 @@ describe("Item Progress API", () => {
       ([query]) => typeof query === "string" && query.includes("FROM users u JOIN roles r"),
     );
     expect(assigneeQuery?.[0]).toContain("u.suspended_at IS NULL AND u.deleted_at IS NULL");
-    expect(assigneeQuery?.[1]).toEqual([otherUserId, "technician", "user"]);
+    expect(assigneeQuery?.[1]).toEqual([otherUserId, "head_technician", "technician"]);
     expect(mocks.connection.rollback).toHaveBeenCalledOnce();
   });
 
@@ -582,11 +621,11 @@ describe("Item Progress API", () => {
     );
   });
 
-  it("soft-deletes and restores Progress without physical deletion", async () => {
+  it("lets Head Technician soft-delete and restore Progress without physical deletion", async () => {
     const { DELETE } = await import("@/app/api/jobs/[jobId]/items/[itemId]/progress/[progressId]/route");
     const { PATCH: restore } = await import("@/app/api/jobs/[jobId]/items/[itemId]/progress/[progressId]/restore/route");
 
-    setCurrentUser("admin");
+    setCurrentUser("head_technician");
     const deleted = await DELETE(
       request("DELETE", undefined, `progress/${progressId}`),
       context({ progressId }),
@@ -618,48 +657,36 @@ describe("Item Progress API", () => {
     );
   });
 
-  it("denies Technician delete/restore and requires permission for Store/Legacy", async () => {
+  it("allows Technician delete/restore and denies Store/User regardless of grants", async () => {
     const { DELETE } = await import("@/app/api/jobs/[jobId]/items/[itemId]/progress/[progressId]/route");
     const { PATCH: restore } = await import("@/app/api/jobs/[jobId]/items/[itemId]/progress/[progressId]/restore/route");
 
-    const deniedDelete = await DELETE(
+    const allowedDelete = await DELETE(
       request("DELETE", undefined, `progress/${progressId}`),
       context({ progressId }),
     );
-    const deniedRestore = await restore(
+    const allowedRestore = await restore(
       request("PATCH", undefined, `progress/${progressId}/restore`),
       context({ progressId }),
     );
-    expect(deniedDelete.status).toBe(403);
-    expect(deniedRestore.status).toBe(403);
-    expect(mocks.getConnection).not.toHaveBeenCalled();
+    expect(allowedDelete.status).toBe(200);
+    expect(allowedRestore.status).toBe(200);
 
     setCurrentUser("store");
-    const storeDenied = await restore(
-      request("PATCH", undefined, `progress/${progressId}/restore`),
-      context({ progressId }),
-    );
-    expect(storeDenied.status).toBe(403);
-
     mocks.permissionGrants["store:progress.restore"] = 1;
     const storeRestore = await restore(
       request("PATCH", undefined, `progress/${progressId}/restore`),
       context({ progressId }),
     );
-    expect(storeRestore.status).toBe(200);
+    expect(storeRestore.status).toBe(403);
 
     setCurrentUser("user");
-    const legacyDenied = await restore(
-      request("PATCH", undefined, `progress/${progressId}/restore`),
-      context({ progressId }),
-    );
-    expect(legacyDenied.status).toBe(403);
     mocks.permissionGrants["user:progress.restore"] = 1;
     const legacyRestore = await restore(
       request("PATCH", undefined, `progress/${progressId}/restore`),
       context({ progressId }),
     );
-    expect(legacyRestore.status).toBe(200);
+    expect(legacyRestore.status).toBe(403);
   });
 
   it("returns Progress history for an active S/N, including soft-deleted records", async () => {

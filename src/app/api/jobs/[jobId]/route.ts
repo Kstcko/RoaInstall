@@ -3,14 +3,17 @@ import { randomUUID } from "node:crypto";
 import { NextResponse } from "next/server";
 import { getCurrentUser } from "@/lib/auth";
 import { getDatabase } from "@/lib/db";
-import { ASSIGNABLE_ROLE_CODES, canAssignSupervisor, requirePermission } from "@/lib/permissions";
+import { canAssignSupervisor, requirePermission } from "@/lib/permissions";
 import { isIsoDate, readJsonObject } from "@/lib/request";
 import { writeAuditLog } from "@/lib/audit";
 import { validateCsrfToken } from "@/lib/csrf";
 import {
+  areValidItemAssignees,
   hasItemMachineDetailsChanged,
+  isAssignableAssistant,
+  isAssignableMainAssignee,
+  lockAssignmentUsersInOrder,
   saveItemAssignment,
-  validateItemAssignees,
 } from "@/lib/item-assignments";
 
 type Context = { params: Promise<{ jobId: string }> };
@@ -53,7 +56,7 @@ export async function PATCH(request: Request, context: Context) {
     const { jobId } = await context.params;
     if (!uuidPattern.test(jobId)) return NextResponse.json({ error: "รหัสงานไม่ถูกต้อง" }, { status: 400 });
     const body = await readJsonObject(request);
-    const allowedFields = new Set(["jobNumber", "jobName", "supervisorId", "assistantId", "createdDate", "deliveryDate", "items"]);
+    const allowedFields = new Set(["jobName", "supervisorId", "assistantId", "createdDate", "deliveryDate", "items"]);
     const entries = body ? Object.entries(body) : [];
     if (!body || !entries.length || entries.some(([key]) => !allowedFields.has(key))) {
       return NextResponse.json({ error: "ข้อมูลที่ต้องการแก้ไขไม่ถูกต้อง" }, { status: 400 });
@@ -65,7 +68,7 @@ export async function PATCH(request: Request, context: Context) {
 
     const assigning = "supervisorId" in body || "assistantId" in body;
     const editingJobFields = entries.some(([key]) =>
-      ["jobNumber", "jobName", "createdDate", "deliveryDate"].includes(key));
+      ["jobName", "createdDate", "deliveryDate"].includes(key));
     const editingItems = "items" in body;
     const editing = editingJobFields || editingItems;
     if (!assigning && !editing) return NextResponse.json({ error: "ไม่มีข้อมูลที่ต้องการแก้ไข" }, { status: 400 });
@@ -83,6 +86,28 @@ export async function PATCH(request: Request, context: Context) {
     const connection = await db.getConnection();
     try {
       await connection.beginTransaction();
+      const requestedSupervisorId = typeof body.supervisorId === "string"
+        ? body.supervisorId.toLowerCase()
+        : "";
+      const requestedAssistantId = typeof body.assistantId === "string"
+        ? body.assistantId.toLowerCase()
+        : "";
+      const requestedItemAssigneeIds = Array.isArray(body.items)
+        ? body.items.flatMap((value) => {
+          if (!value || typeof value !== "object" || Array.isArray(value)) return [];
+          const item = value as Record<string, unknown>;
+          return [item.assignedUserId, item.assistantUserId]
+            .filter((id): id is string => typeof id === "string" && uuidPattern.test(id))
+            .map((id) => id.toLowerCase());
+        })
+        : [];
+      const assignmentUserIds = [
+        requestedSupervisorId,
+        requestedAssistantId,
+        ...requestedItemAssigneeIds,
+      ].filter((id) => uuidPattern.test(id));
+      const lockedAssignmentUsers = await lockAssignmentUsersInOrder(connection, assignmentUserIds);
+      const requestedSupervisor = lockedAssignmentUsers.get(requestedSupervisorId);
       const [rows] = await connection.execute(
         `SELECT job_number AS jobNumber,job_name AS jobName,supervisor_id AS supervisorId,status,
           installation_assistant_name AS assistantName,job_created_date AS createdDate,delivery_date AS deliveryDate
@@ -95,7 +120,7 @@ export async function PATCH(request: Request, context: Context) {
         return NextResponse.json({ error: "ไม่พบงาน" }, { status: 404 });
       }
 
-      const jobNumber = body.jobNumber === undefined ? current.jobNumber : typeof body.jobNumber === "string" ? body.jobNumber.trim() : "";
+      const jobNumber = current.jobNumber;
       const jobName = body.jobName === undefined ? current.jobName : body.jobName === null ? null : typeof body.jobName === "string" ? body.jobName.trim() || null : "";
       // The database requires every job to retain a valid supervisor.
       const supervisorId = body.supervisorId === undefined
@@ -165,31 +190,32 @@ export async function PATCH(request: Request, context: Context) {
 
       // ตรวจสิทธิ์มอบหมายเฉพาะเมื่อมีการเปลี่ยนแปลงจริง
       // ถ้าไม่มีการเปลี่ยน (ส่งค่าเดิมมา) ผู้ไม่มีสิทธิ์มอบหมายยังแก้ไขงานได้ตามปกติ
-      const supervisorSpecified = "supervisorId" in body;
       const supervisorChanged = supervisorId !== current.supervisorId.toLowerCase();
       const assistantChanged = "assistantId" in body;
-      if (supervisorSpecified) {
-        if (actor.role !== "admin" && !canAssignSupervisor(actor.role)) {
+      if (supervisorChanged) {
+        if (actor.role !== "head_technician" || !canAssignSupervisor(actor.role)) {
           await connection.rollback();
-          return NextResponse.json({ error: "เฉพาะ Admin หรือ Head Technician เท่านั้นที่เปลี่ยนหัวหน้างานได้" }, { status: 403 });
+          return NextResponse.json({ error: "เฉพาะ Head Technician เท่านั้นที่เปลี่ยนหัวหน้างานได้" }, { status: 403 });
         }
         await requirePermission(actor.id, "jobs.assign_supervisor");
       }
       // เปลี่ยนผู้ช่วย: ใช้สิทธิ์ jobs.assign_supervisor ตามนโยบายเดิม
       if (assistantChanged) {
+        if (actor.role !== "head_technician" || !canAssignSupervisor(actor.role)) {
+          await connection.rollback();
+          return NextResponse.json({ error: "เฉพาะ Head Technician เท่านั้นที่มอบหมายผู้ช่วยได้" }, { status: 403 });
+        }
         await requirePermission(actor.id, "jobs.assign_supervisor");
+      }
+      if (!editing && !supervisorChanged && !assistantChanged) {
+        await connection.rollback();
+        return NextResponse.json({ ok: true });
       }
 
       let assistantName = current.assistantName;
       if (assistantChanged && assistantId) {
-        const [people] = await connection.execute(
-          `SELECT u.id,u.display_name AS displayName,r.code AS role FROM users u JOIN roles r ON r.id=u.role_id
-           WHERE u.id=? AND u.is_active=1 AND u.suspended_at IS NULL AND u.deleted_at IS NULL
-             AND r.is_active=1 AND r.code IN (?,?)`,
-          [assistantId, ...ASSIGNABLE_ROLE_CODES],
-        );
-        const assistant = (people as { id: string; displayName: string; role: string }[])[0];
-        if (!assistant) {
+        const assistant = lockedAssignmentUsers.get(assistantId);
+        if (!isAssignableAssistant(assistant)) {
           await connection.rollback();
           return NextResponse.json({ error: "ผู้ช่วยติดตั้งไม่ถูกต้อง" }, { status: 400 });
         }
@@ -199,13 +225,7 @@ export async function PATCH(request: Request, context: Context) {
       }
 
       if (supervisorChanged) {
-        const [supervisors] = await connection.execute(
-          `SELECT u.id FROM users u JOIN roles r ON r.id=u.role_id
-           WHERE u.id=? AND u.is_active=1 AND u.suspended_at IS NULL AND u.deleted_at IS NULL
-             AND r.is_active=1 AND r.code='head_technician'`,
-          [supervisorId],
-        );
-        if (!(supervisors as { id: string }[]).length) {
+        if (!isAssignableMainAssignee(requestedSupervisor)) {
           await connection.rollback();
           return NextResponse.json({ error: "หัวหน้าช่างไม่ถูกต้อง" }, { status: 400 });
         }
@@ -261,36 +281,64 @@ export async function PATCH(request: Request, context: Context) {
           await connection.rollback();
           return NextResponse.json({ error: "พบรายการอุปกรณ์ที่ไม่ได้อยู่ในงานนี้" }, { status: 400 });
         }
+        const retainedIds = new Set(normalizedItems.map((item) => item.id?.toLowerCase()).filter((itemId): itemId is string => Boolean(itemId)));
+        const retainedExisting = existing.filter((item) => retainedIds.has(item.id.toLowerCase()));
+        const retainedNext = normalizedItems.filter((item) => item.id);
+        const deletedItems = existing.filter((item) => !retainedIds.has(item.id.toLowerCase()));
+        const deletedItemsWithAssignments = deletedItems.filter((item) =>
+          Boolean(item.assignedUserId || item.assistantUserId));
         if (["technician", "head_technician"].includes(actor.role) &&
-            hasItemMachineDetailsChanged(existing, normalizedItems)) {
+            (normalizedItems.some((item) => !item.id) ||
+             hasItemMachineDetailsChanged(retainedExisting, retainedNext))) {
           await connection.rollback();
           return NextResponse.json({ error: "ไม่มีสิทธิ์แก้ไขข้อมูลเครื่องจักร" }, { status: 403 });
+        }
+        if (actor.role === "head_technician" && deletedItems.length > 0) {
+          await connection.rollback();
+          return NextResponse.json({ error: "Head Technician ไม่สามารถลบ S/N ได้" }, { status: 403 });
+        }
+        if (["technician", "intern", "user"].includes(actor.role) && deletedItems.length > 0) {
+          await connection.rollback();
+          return NextResponse.json({ error: "Role นี้ไม่มีสิทธิ์ลบ S/N" }, { status: 403 });
+        }
+        if (["admin", "store"].includes(actor.role) && deletedItemsWithAssignments.length > 0) {
+          await connection.rollback();
+          return NextResponse.json({ error: "ต้องให้ Head Technician ยกเลิก Main/Assistant Assignment ก่อนลบ S/N" }, { status: 409 });
         }
         const nextMap = new Map(normalizedItems.filter((item) => item.id).map((item) => [
           item.id!.toLowerCase(),
           { main: item.assignedUserId?.toLowerCase() ?? null, assistant: item.assistantUserId?.toLowerCase() ?? null },
         ]));
-        const assignmentsChanged = existing.some((item) => {
+        const assignmentsChanged = retainedExisting.some((item) => {
           const next = nextMap.get(item.id.toLowerCase());
-          return !next || next.main !== (item.assignedUserId?.toLowerCase() ?? null) ||
-            next.assistant !== (item.assistantUserId?.toLowerCase() ?? null);
-        }) || normalizedItems.some((item) => !item.id && Boolean(item.assignedUserId));
+          return next && (
+            next.main !== (item.assignedUserId?.toLowerCase() ?? null) ||
+            next.assistant !== (item.assistantUserId?.toLowerCase() ?? null)
+          );
+        });
+        if (assignmentsChanged && actor.role !== "head_technician") {
+          await connection.rollback();
+          return NextResponse.json({ error: "เฉพาะ Head Technician เท่านั้นที่มอบหมายงานช่างได้" }, { status: 403 });
+        }
         if (assignmentsChanged) await requirePermission(actor.id, "jobs.assign_supervisor");
 
-        const assigneeIds = [...new Set(normalizedItems.flatMap((item) => [item.assignedUserId, item.assistantUserId]).filter((value): value is string => Boolean(value)))];
-        if (!(await validateItemAssignees(connection, assigneeIds))) {
+        if (!areValidItemAssignees(lockedAssignmentUsers, normalizedItems.map((item) => ({
+          mainAssigneeId: item.assignedUserId,
+          assistantAssigneeId: item.assistantUserId,
+        })))) {
           await connection.rollback();
           return NextResponse.json({ error: "พบผู้รับผิดชอบที่ไม่มีสิทธิ์หรือปิดใช้งานแล้ว" }, { status: 400 });
         }
 
-        const retainedIds = new Set(normalizedItems.map((item) => item.id?.toLowerCase()).filter((itemId): itemId is string => Boolean(itemId)));
         const deletionBatchId = randomUUID();
         for (const existingItem of existing) {
           if (!retainedIds.has(existingItem.id.toLowerCase())) {
-            await saveItemAssignment(connection, existingItem.id, existingItem.serialNumber, {
-              mainAssigneeId: null,
-              assistantAssigneeId: null,
-            }, actor.id);
+            if (existingItem.assignedUserId || existingItem.assistantUserId) {
+              await saveItemAssignment(connection, existingItem.id, existingItem.serialNumber, {
+                mainAssigneeId: null,
+                assistantAssigneeId: null,
+              }, actor.id);
+            }
             await connection.execute(
               `UPDATE install_job_items SET deleted_at=UTC_TIMESTAMP(3),deleted_by=?,
                 deletion_source='item',deletion_batch_id=?,updated_by=? WHERE id=?`,

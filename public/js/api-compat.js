@@ -137,6 +137,8 @@
       case 'tasks':
         return { url: '/api/reports/jobs', method: 'GET', body: null };
       case 'eligible':
+        return { url: '/api/reports/install/eligible', method: 'GET', body: null };
+      case 'list':
         return { url: '/api/reports/install', method: 'GET', body: null };
       case 'open':
       case 'submit':
@@ -171,7 +173,7 @@
    * ===================================================== */
 
   // แปลงสิทธิ์จาก backend (jobs.*) ไปเป็นคีย์ที่หน้าเว็บใช้ (tasks.*)
-  function mapTaskPermissions(list) {
+  function mapTaskPermissions(list, role) {
     const set = new Set(Array.isArray(list) ? list : []);
     const has = code => set.has(code) === true;
     return {
@@ -179,12 +181,16 @@
       'tasks.edit': has('jobs.update'),
       'tasks.delete': has('jobs.delete'),
       'tasks.change_status': has('jobs.change_status'),
-      'tasks.assign': has('jobs.assign_supervisor'),
+      'tasks.change_job_status': role === 'head_technician' && has('jobs.change_status'),
+      'tasks.assign': role === 'head_technician' && has('jobs.assign_supervisor'),
       'trash.view': has('trash.view'),
       'trash.restore': has('trash.restore'),
       'trash.permanent_delete': has('trash.permanent_delete'),
       'dashboard.view': has('dashboard.view'),
       'jobs.view': has('jobs.view'),
+      'progress.view': has('progress.view'),
+      'progress.create': has('progress.create'),
+      'progress.update': has('progress.update'),
       'users.manage': has('users.manage')
     };
   }
@@ -197,6 +203,7 @@
     return {
       id: job.id,
       taskId: job.jobNumber,
+      createdById: job.createdById || '',
       // Serial Number จริงจาก items (ถ้ามีหลายเครื่องให้คั่นด้วย , )
       assetIdentifier: serials.join(', '),
       // ผู้ที่แจ้ง (requester) = ผู้ที่สร้างงาน ตามความหมายเดิมของคอลัมน์หน้าเว็บ
@@ -209,7 +216,7 @@
       technicianId: job.supervisorId || '',
       installationAssistant: job.assistant || '',
       installationAssistantId: job.assistantId || '',
-      status: job.status || 'waiting',
+      status: job.status,
       date: job.createdDate ? String(job.createdDate).slice(0, 10) : '',
       dueAt: job.deliveryDate ? String(job.deliveryDate).slice(0, 10) : '',
       createdAt: job.createdAt,
@@ -230,16 +237,41 @@
 
   // ดึงงานทุกหน้าจาก API (หน้าเว็บแสดงครบทุกงานในตารางเดียว)
   async function fetchAllJobs() {
-    const all = [];
-    let page = 1;
-    while (true) {
-      const data = await apiJson(`/api/jobs?page=${page}`, { method: 'GET' });
-      const jobs = Array.isArray(data.jobs) ? data.jobs : [];
-      all.push(...jobs);
-      if (page >= (data.totalPages || 1) || jobs.length === 0) break;
-      page += 1;
+    const firstPage = await apiJson('/api/jobs?page=1', { method: 'GET' });
+    const { total, totalPages, pageSize } = firstPage;
+    if (!Number.isSafeInteger(total) || total < 0 ||
+      !Number.isSafeInteger(pageSize) || pageSize < 1 ||
+      !Number.isSafeInteger(totalPages) || totalPages !== Math.max(1, Math.ceil(total / pageSize)) ||
+      firstPage.page !== 1 || !Array.isArray(firstPage.jobs)) {
+      throw new Error('เซิร์ฟเวอร์ส่งข้อมูลรายการงานไม่ครบ กรุณาโหลดใหม่');
     }
-    return all;
+
+    const jobs = [];
+    const jobIds = new Set();
+    for (let page = 1; page <= totalPages; page += 1) {
+      const result = page === 1
+        ? firstPage
+        : await apiJson(`/api/jobs?page=${page}`, { method: 'GET' });
+      const expectedCount = Math.min(pageSize, Math.max(0, total - (page - 1) * pageSize));
+      if (result.page !== page || result.total !== total || result.totalPages !== totalPages ||
+        result.pageSize !== pageSize || !Array.isArray(result.jobs) || result.jobs.length !== expectedCount) {
+        throw new Error('รายการงานเปลี่ยนแปลงระหว่างโหลด กรุณาลองใหม่');
+      }
+
+      for (const job of result.jobs) {
+        const id = job && job.id !== undefined && job.id !== null ? String(job.id) : '';
+        if (!id || jobIds.has(id)) {
+          throw new Error('เซิร์ฟเวอร์ส่งรายการงานซ้ำหรือไม่ครบ กรุณาโหลดใหม่');
+        }
+        jobIds.add(id);
+        jobs.push(job);
+      }
+    }
+
+    if (jobs.length !== total) {
+      throw new Error('เซิร์ฟเวอร์ส่งข้อมูลรายการงานไม่ครบ กรุณาโหลดใหม่');
+    }
+    return jobs;
   }
 
   async function fetchAllTrashJobs() {
@@ -298,12 +330,21 @@
       throw error;
     }
     const existingItems = Array.isArray(task.items) ? task.items : [];
-    return serials.map((serial, index) => {
-      const existing = existingItems.find(item =>
-        String(item.serialNumber || '').toLowerCase() === serial.toLowerCase()
-      ) || existingItems[index];
+    const existingBySerial = new Map();
+    existingItems.forEach(item => {
+      const serial = String(item.serialNumber || '').trim().toLowerCase();
+      if (serial && item.id && !existingBySerial.has(serial)) {
+        existingBySerial.set(serial, item);
+      }
+    });
+    const usedItemIds = new Set();
+    return serials.map(serial => {
+      const existing = existingBySerial.get(serial.toLowerCase());
+      const existingId = existing && existing.id ? String(existing.id) : '';
+      const reusableId = existingId && !usedItemIds.has(existingId) ? existingId : '';
+      if (reusableId) usedItemIds.add(reusableId);
       return {
-        ...(existing && existing.id ? { id: existing.id } : {}),
+        ...(reusableId ? { id: reusableId } : {}),
         itemName: task.detail || (existing && existing.itemName) || 'รายการงาน',
         serialNumber: serial,
         // ใช้แผนกจริงของอุปกรณ์ ไม่ใช้ชื่อผู้ที่แจ้ง (requester) มาเป็นแผนก
@@ -317,29 +358,31 @@
   // สร้างงานใหม่ผ่าน POST /api/jobs
   async function createJob(task) {
     const body = {
-      jobNumber: task.taskId,
       jobName: task.detail || null,
-      supervisorId: task.technicianId || '',
-      assistantId: task.assistantId || task.installationAssistantId || null,
       createdDate: task.date,
       deliveryDate: task.dueAt,
       items: buildJobItems(task)
     };
-    const result = await apiJson('/api/jobs', { method: 'POST', body: JSON.stringify(body) });
-    return result.id;
+    return apiJson('/api/jobs', { method: 'POST', body: JSON.stringify(body) });
   }
 
   // แก้ไขข้อมูลงานและอุปกรณ์พร้อมกันภายใน transaction เดียว
   async function updateJob(task) {
     const jobId = task.id;
     const patch = {
-      jobNumber: task.taskId,
       jobName: task.detail || null,
       createdDate: task.date,
       deliveryDate: task.dueAt,
       items: buildJobItems(task)
     };
-    if (task.technicianId) patch.supervisorId = task.technicianId;
+    if ('technicianId' in task) {
+      if (!task.technicianId) {
+        const error = new Error('SO ต้องมีหัวหน้าช่างผู้รับผิดชอบ');
+        error.status = 400;
+        throw error;
+      }
+      patch.supervisorId = task.technicianId;
+    }
     if ('assistantId' in task || 'installationAssistantId' in task) {
       patch.assistantId = task.assistantId || task.installationAssistantId || null;
     }
@@ -362,12 +405,12 @@
     switch (action) {
       case 'permissions': {
         const session = await apiJson('/api/auth/session', { method: 'GET' });
-        return { permissions: mapTaskPermissions(session.permissions) };
+        return { permissions: mapTaskPermissions(session.permissions, session.user?.role) };
       }
       case 'list': {
         const session = await apiJson('/api/auth/session', { method: 'GET' });
         const jobs = await fetchAllJobs();
-        return { tasks: jobs.map(jobToTask), permissions: mapTaskPermissions(session.permissions) };
+        return { tasks: jobs.map(jobToTask), permissions: mapTaskPermissions(session.permissions, session.user?.role) };
       }
       case 'trash': {
         const jobs = await fetchAllTrashJobs();
@@ -390,16 +433,31 @@
         return { requesters };
       }
       case 'create':
-        return { id: await createJob(data) };
+        return createJob(data);
       case 'update':
         await updateJob(data);
         return { ok: true };
       case 'bulkUpdate': {
         const tasks = Array.isArray(data.tasks) ? data.tasks : [];
+        const results = [];
         for (const task of tasks) {
-          await updateJob(task);
+          try {
+            await updateJob(task);
+            results.push({ id: task.id, taskId: task.taskId || task.id, ok: true });
+          } catch (error) {
+            results.push({
+              id: task.id,
+              taskId: task.taskId || task.id,
+              ok: false,
+              error: error && typeof error.message === 'string'
+                ? error.message
+                : 'บันทึกงานไม่สำเร็จ กรุณาตรวจสอบข้อมูล'
+            });
+          }
         }
-        return { ok: true };
+        const succeeded = results.filter(result => result.ok).length;
+        const failed = results.length - succeeded;
+        return { ok: failed === 0, results, succeeded, failed };
       }
       case 'bulkDelete': {
         const ids = Array.isArray(data.ids) ? data.ids : [];
@@ -420,6 +478,12 @@
       case 'assignAssistant':
         await apiJson(`/api/jobs/${data.id}`, { method: 'PATCH', body: JSON.stringify({ assistantId: data.technicianId || null }) });
         return { ok: true };
+      case 'updateItemAssignments':
+        await apiJson(`/api/jobs/${encodeURIComponent(data.jobId)}/items`, {
+          method: 'PUT',
+          body: JSON.stringify({ items: data.items })
+        });
+        return { ok: true };
       case 'delete':
         await apiJson(`/api/jobs/${data.id}/trash`, { method: 'POST', body: '{}' });
         return { ok: true };
@@ -428,6 +492,46 @@
         return { ok: true };
       case 'statusHistory':
         return await apiJson(`/api/jobs/${data.id}/status`, { method: 'GET' });
+      case 'itemProgress':
+        return await apiJson(
+          `/api/jobs/${encodeURIComponent(data.jobId)}/items/${encodeURIComponent(data.itemId)}/progress`,
+          { method: 'GET' }
+        );
+      case 'itemProgressHistory':
+        return await apiJson(
+          `/api/jobs/${encodeURIComponent(data.jobId)}/items/${encodeURIComponent(data.itemId)}/progress/history`,
+          { method: 'GET' }
+        );
+      case 'createItemProgress': {
+        const body = { task_name: data.taskName };
+        if ('taskDescription' in data) body.task_description = data.taskDescription;
+        if ('assignedUserId' in data) body.assigned_user_id = data.assignedUserId;
+        return await apiJson(
+          `/api/jobs/${encodeURIComponent(data.jobId)}/items/${encodeURIComponent(data.itemId)}/progress`,
+          { method: 'POST', body: JSON.stringify(body) }
+        );
+      }
+      case 'updateItemProgress': {
+        const body = {};
+        if ('taskName' in data) body.task_name = data.taskName;
+        if ('taskDescription' in data) body.task_description = data.taskDescription;
+        if ('assignedUserId' in data) body.assigned_user_id = data.assignedUserId;
+        return await apiJson(
+          `/api/jobs/${encodeURIComponent(data.jobId)}/items/${encodeURIComponent(data.itemId)}/progress/${encodeURIComponent(data.progressId)}`,
+          { method: 'PATCH', body: JSON.stringify(body) }
+        );
+      }
+      case 'updateItemStatus': {
+        const body = { status: data.status };
+        if (data.status === 'done') {
+          body.username = data.username;
+          body.password = data.password;
+        }
+        return await apiJson(
+          `/api/jobs/${encodeURIComponent(data.jobId)}/items/${encodeURIComponent(data.itemId)}/status`,
+          { method: 'PATCH', body: JSON.stringify(body) }
+        );
+      }
       case 'notifications': {
         const result = await apiJson('/api/notifications', { method: 'GET' });
         return {
@@ -568,9 +672,11 @@
           reportSessionId: item.reportSessionId || null,
           formUrl: item.formUrl || '',
           status: item.reportStatus || 'pending'
-        })),
-        reports: result.reports || []
+        }))
       };
+    }
+    if (type === 'reports' && action === 'list' && Array.isArray(result.reports)) {
+      result = { reports: result.reports };
     }
     if (type === 'siteUpdates' && action === 'pending') {
       result = result.updates && result.updates.length > 0

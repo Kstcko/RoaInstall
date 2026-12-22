@@ -11,8 +11,10 @@ const supportedRoleCodes = [
   "technician",
   "intern",
 ] as const;
-export const ASSIGNABLE_ROLE_CODES = ["technician", "user"] as const;
+export const ASSIGNABLE_ROLE_CODES = ["head_technician", "technician"] as const;
+export const ASSIGNABLE_ASSISTANT_ROLE_CODES = ["head_technician", "technician", "intern"] as const;
 const assignableRoleCodeSet: ReadonlySet<string> = new Set(ASSIGNABLE_ROLE_CODES);
+const assignableAssistantRoleCodeSet: ReadonlySet<string> = new Set(ASSIGNABLE_ASSISTANT_ROLE_CODES);
 const supportedRoleCodeSet: ReadonlySet<string> = new Set(supportedRoleCodes);
 const supportedRoleCodePlaceholders = supportedRoleCodes.map(() => "?").join(",");
 const progressPermissionCodes = [
@@ -41,8 +43,6 @@ const roleDeniedPermissions: Partial<Record<RoleCode, ReadonlySet<PermissionCode
     "trash.restore",
     "trash.permanent_delete",
     "users.manage",
-    "progress.delete",
-    "progress.restore",
   ]),
 };
 
@@ -81,6 +81,39 @@ const internAllowedPermissions: ReadonlySet<PermissionCode> = new Set([
   "progress.view",
 ]);
 const hardDeniedPermissions: Partial<Record<RoleCode, ReadonlySet<PermissionCode>>> = {
+  admin: new Set([
+    "jobs.change_status",
+    "jobs.assign_supervisor",
+    "progress.create",
+    "progress.update",
+    "progress.delete",
+    "progress.restore",
+    "progress.change_status",
+  ]),
+  store: new Set([
+    "jobs.change_status",
+    "jobs.assign_supervisor",
+    "progress.create",
+    "progress.update",
+    "progress.delete",
+    "progress.restore",
+    "progress.change_status",
+  ]),
+  user: new Set([
+    "jobs.create",
+    "jobs.update",
+    "jobs.delete",
+    "jobs.change_status",
+    "jobs.assign_supervisor",
+    "trash.restore",
+    "trash.permanent_delete",
+    "users.manage",
+    "progress.create",
+    "progress.update",
+    "progress.delete",
+    "progress.restore",
+    "progress.change_status",
+  ]),
   head_technician: new Set([
     "jobs.update",
     "jobs.delete",
@@ -92,7 +125,6 @@ const hardDeniedPermissions: Partial<Record<RoleCode, ReadonlySet<PermissionCode
     "jobs.create",
     "jobs.update",
     "jobs.delete",
-    "jobs.change_status",
     "jobs.assign_supervisor",
     "trash.restore",
     "trash.permanent_delete",
@@ -105,13 +137,16 @@ export function isKnownPermissionCode(permission: string): permission is Permiss
 }
 
 const roleDefaultPermissions: Partial<Record<RoleCode, ReadonlySet<PermissionCode>>> = {
-  admin: new Set(progressPermissionCodes),
+  admin: new Set(["progress.view"]),
   head_technician: new Set(progressPermissionCodes),
   technician: new Set([
     "progress.view",
     "progress.create",
     "progress.update",
+    "progress.delete",
+    "progress.restore",
     "progress.change_status",
+    "jobs.change_status",
   ]),
   intern: new Set(["progress.view"]),
 };
@@ -122,6 +157,12 @@ export function isSupportedRoleCode(role: string): role is RoleCode {
 
 export function isAssignableRoleCode(role: string): role is (typeof ASSIGNABLE_ROLE_CODES)[number] {
   return assignableRoleCodeSet.has(role);
+}
+
+export function isAssignableAssistantRoleCode(
+  role: string,
+): role is (typeof ASSIGNABLE_ASSISTANT_ROLE_CODES)[number] {
+  return assignableAssistantRoleCodeSet.has(role);
 }
 
 function isHardDeniedForRole(role: RoleCode, permission: PermissionCode): boolean {
@@ -182,8 +223,8 @@ export function resolvePermissions(
   ]);
   return [...permissionCodes].filter((permission) => {
     if (!isKnownPermissionCode(permission)) return false;
-    if (role === "admin") return true;
     if (isHardDeniedForRole(role, permission)) return false;
+    if (role === "admin") return true;
 
     const userOverride = userOverrides.get(permission);
     if (userOverride === 0) return false;

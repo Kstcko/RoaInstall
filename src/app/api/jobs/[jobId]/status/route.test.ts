@@ -63,7 +63,7 @@ describe("PATCH /api/jobs/[jobId]/status assignment authorization", () => {
           jobNumber: "JOB-001",
         }], []];
       }
-      if (query.includes("FROM install_job_items i LEFT JOIN item_assignments")) {
+      if (query.includes("FROM install_job_items i")) {
         return [[{
           id: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
           status: "progress",
@@ -126,6 +126,19 @@ describe("PATCH /api/jobs/[jobId]/status assignment authorization", () => {
     );
   });
 
+  it.each(["admin", "store", "user", "technician", "intern"])(
+    "denies %s from changing SO status even when permission checks are mocked as granted",
+    async (role) => {
+      mocks.getCurrentUser.mockResolvedValue({ id: actorId, role });
+      const { PATCH } = await import("@/app/api/jobs/[jobId]/status/route");
+
+      const response = await PATCH(createRequest(), { params: Promise.resolve({ jobId }) });
+
+      expect(response.status).toBe(403);
+      expect(mocks.getConnection).not.toHaveBeenCalled();
+    },
+  );
+
   it("denies Technician SO status changes even when assigned", async () => {
     mocks.getCurrentUser.mockResolvedValue({ id: actorId, role: "technician" });
     mocks.connection.execute.mockImplementation(async (query: string) => {
@@ -137,7 +150,7 @@ describe("PATCH /api/jobs/[jobId]/status assignment authorization", () => {
           jobNumber: "JOB-001",
         }], []];
       }
-      if (query.includes("FROM install_job_items i LEFT JOIN item_assignments")) {
+      if (query.includes("FROM install_job_items i")) {
         return [[{
           id: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
           status: "waiting",
@@ -168,7 +181,7 @@ describe("PATCH /api/jobs/[jobId]/status assignment authorization", () => {
           jobNumber: "JOB-001",
         }], []];
       }
-      if (query.includes("FROM install_job_items i LEFT JOIN item_assignments")) return [[], []];
+      if (query.includes("FROM install_job_items i")) return [[], []];
       return [{ affectedRows: 1 }, []];
     });
     const { PATCH } = await import("@/app/api/jobs/[jobId]/status/route");
@@ -191,7 +204,7 @@ describe("PATCH /api/jobs/[jobId]/status assignment authorization", () => {
           jobNumber: "JOB-001",
         }], []];
       }
-      if (query.includes("FROM install_job_items i LEFT JOIN item_assignments")) {
+      if (query.includes("FROM install_job_items i")) {
         return [[
           { id: "item-done", status: "done", mainAssigneeId: actorId, assistantAssigneeId: null },
           { id: "item-progress", status: "progress", mainAssigneeId: otherUserId, assistantAssigneeId: null },
@@ -219,7 +232,7 @@ describe("PATCH /api/jobs/[jobId]/status assignment authorization", () => {
           jobNumber: "JOB-001",
         }], []];
       }
-      if (query.includes("FROM install_job_items i LEFT JOIN item_assignments")) {
+      if (query.includes("FROM install_job_items i")) {
         return [[
           { id: "item-done-a", status: "done", mainAssigneeId: actorId, assistantAssigneeId: null },
           { id: "item-done-b", status: "done", mainAssigneeId: otherUserId, assistantAssigneeId: null },
@@ -250,7 +263,7 @@ describe("PATCH /api/jobs/[jobId]/status assignment authorization", () => {
           jobNumber: "JOB-001",
         }], []];
       }
-      if (query.includes("FROM install_job_items i LEFT JOIN item_assignments")) return [[], []];
+      if (query.includes("FROM install_job_items i")) return [[], []];
       return [{ affectedRows: 1 }, []];
     });
     const { PATCH } = await import("@/app/api/jobs/[jobId]/status/route");
@@ -277,7 +290,7 @@ describe("PATCH /api/jobs/[jobId]/status assignment authorization", () => {
           jobNumber: "JOB-001",
         }], []];
       }
-      if (query.includes("FROM install_job_items i LEFT JOIN item_assignments")) return [[], []];
+      if (query.includes("FROM install_job_items i")) return [[], []];
       return [{ affectedRows: 1 }, []];
     });
     const { PATCH } = await import("@/app/api/jobs/[jobId]/status/route");
@@ -289,8 +302,8 @@ describe("PATCH /api/jobs/[jobId]/status assignment authorization", () => {
     expect(mocks.connection.commit).not.toHaveBeenCalled();
   });
 
-  it("preserves the administrator override for unassigned jobs", async () => {
-    mocks.getCurrentUser.mockResolvedValue({ id: actorId, role: "admin" });
+  it("allows Head Technician with permission to change an unassigned SO", async () => {
+    mocks.getCurrentUser.mockResolvedValue({ id: actorId, role: "head_technician" });
     const { PATCH } = await import("@/app/api/jobs/[jobId]/status/route");
 
     const response = await PATCH(createRequest(), { params: Promise.resolve({ jobId }) });

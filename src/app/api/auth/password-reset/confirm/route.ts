@@ -15,8 +15,8 @@ export async function POST(request: Request) {
   if (!/^[A-Za-z0-9_-]{43}$/.test(token)) {
     return NextResponse.json({ error: "ลิงก์ตั้งรหัสผ่านไม่ถูกต้องหรือหมดอายุ" }, { status: 400 });
   }
-  if (password.length < 12 || password.length > 256) {
-    return NextResponse.json({ error: "รหัสผ่านต้องมีความยาว 12–256 ตัวอักษร" }, { status: 400 });
+  if (password.length < 8 || password.length > 16) {
+    return NextResponse.json({ error: "รหัสผ่านต้องมีความยาว 8–16 ตัวอักษร" }, { status: 400 });
   }
 
   const tokenHash = createHash("sha256").update(token).digest("hex");

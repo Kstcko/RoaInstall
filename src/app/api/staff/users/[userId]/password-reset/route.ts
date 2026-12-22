@@ -30,7 +30,7 @@ export async function POST(request: Request, context: Context) {
     }
 
     const rateKey = getRateLimitKey("staff-password-reset", `${actor.id}:${userId}`);
-    if (!(await consumeRateLimitAttempt(rateKey, 5))) {
+    if (!(await consumeRateLimitAttempt(rateKey, 5, "account"))) {
       return NextResponse.json({ error: "ส่งคำขอถี่เกินไป กรุณารอสักครู่" }, { status: 429, headers: { "Retry-After": "900" } });
     }
 

@@ -3,6 +3,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 const mocks = vi.hoisted(() => ({
   getCurrentUser: vi.fn(),
   getDatabase: vi.fn(),
+  execute: vi.fn(),
   connection: {
     beginTransaction: vi.fn(),
     execute: vi.fn(),
@@ -29,11 +30,29 @@ describe("/api/reports/install", () => {
   beforeEach(() => {
     vi.clearAllMocks();
     mocks.getCurrentUser.mockResolvedValue({ id: userId, role: "technician" });
-    mocks.getDatabase.mockReturnValue({ getConnection: vi.fn(async () => mocks.connection) });
+    mocks.getDatabase.mockReturnValue({
+      execute: mocks.execute,
+      getConnection: vi.fn(async () => mocks.connection),
+    });
     mocks.requirePermission.mockResolvedValue(undefined);
     mocks.writeAuditLog.mockResolvedValue(undefined);
     mocks.validateCsrfToken.mockResolvedValue(true);
     mocks.connection.execute.mockReset();
+    mocks.execute.mockReset();
+  });
+
+  it("keeps the Report list scoped for Intern and returns no eligible-item expansion", async () => {
+    mocks.getCurrentUser.mockResolvedValue({ id: userId, role: "intern" });
+    mocks.execute.mockResolvedValue([[{ id: "visible-report" }], []]);
+    const { GET } = await import("@/app/api/reports/install/route");
+
+    const response = await GET();
+
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual({ reports: [{ id: "visible-report" }] });
+    expect(mocks.execute).toHaveBeenCalledOnce();
+    expect(mocks.execute.mock.calls[0][0]).toContain("rs.submitted_by=?");
+    expect(mocks.execute.mock.calls[0][1]).toEqual([userId, userId, userId, userId]);
   });
 
   it("creates a pending Forms session without claiming submission", async () => {
@@ -107,6 +126,113 @@ describe("/api/reports/install", () => {
     );
     expect(mocks.connection.commit).toHaveBeenCalledOnce();
   });
+
+  it("allows the assigned Assistant to open a Forms session", async () => {
+    mocks.getCurrentUser.mockResolvedValue({ id: userId, role: "technician" });
+    mocks.connection.execute
+      .mockResolvedValueOnce([[
+        {
+          serialNumber: "SN-001",
+          itemName: "Device",
+          jobNumber: "JOB-001",
+          supervisorId: null,
+          itemStatus: "done",
+          jobStatus: "done",
+          jobDeletedAt: null,
+          mainAssigneeId: "55555555-5555-4555-8555-555555555555",
+          assistantAssigneeId: userId,
+        },
+      ], []])
+      .mockResolvedValueOnce([[], []])
+      .mockResolvedValueOnce([{ affectedRows: 1 }, []]);
+
+    const { POST } = await import("@/app/api/reports/install/route");
+    const response = await POST(new Request("http://localhost/api/reports/install", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ itemId, formUrl }),
+    }));
+
+    expect(response.status).toBe(201);
+    expect(mocks.connection.commit).toHaveBeenCalledOnce();
+  });
+
+  it("keeps Intern read-only and rejects POST before opening a database connection", async () => {
+    mocks.getCurrentUser.mockResolvedValue({ id: userId, role: "intern" });
+    const { POST } = await import("@/app/api/reports/install/route");
+
+    const response = await POST(new Request("http://localhost/api/reports/install", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ itemId, formUrl }),
+    }));
+
+    expect(response.status).toBe(403);
+    expect(mocks.requirePermission).not.toHaveBeenCalled();
+    expect(mocks.getDatabase).not.toHaveBeenCalled();
+  });
+
+  it("rejects a user without an assignment or supervisory relationship to the S/N", async () => {
+    mocks.connection.execute.mockResolvedValueOnce([[
+      {
+        serialNumber: "SN-001",
+        itemName: "Device",
+        jobNumber: "JOB-001",
+        supervisorId: null,
+        itemStatus: "done",
+        jobStatus: "done",
+        jobDeletedAt: null,
+        mainAssigneeId: null,
+        assistantAssigneeId: null,
+      },
+    ], []]);
+    const { POST } = await import("@/app/api/reports/install/route");
+
+    const response = await POST(new Request("http://localhost/api/reports/install", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ itemId, formUrl }),
+    }));
+
+    expect(response.status).toBe(403);
+    expect(mocks.connection.rollback).toHaveBeenCalledOnce();
+    expect(mocks.connection.execute).toHaveBeenCalledOnce();
+    expect(mocks.connection.commit).not.toHaveBeenCalled();
+  });
+
+  it.each(["admin", "store", "head_technician", "technician", "user"])(
+    "allows %s to open a report for an eligible completed S/N via the action endpoint",
+    async (role) => {
+      mocks.getCurrentUser.mockResolvedValue({ id: userId, role });
+      mocks.connection.execute
+        .mockResolvedValueOnce([[
+          {
+            serialNumber: "SN-001",
+            itemName: "Device",
+            jobNumber: "JOB-001",
+            itemStatus: "done",
+            jobStatus: "done",
+            jobDeletedAt: null,
+            mainAssigneeId: role === "admin" || role === "head_technician" ? null : userId,
+            assistantAssigneeId: null,
+            supervisorId: role === "head_technician" ? userId : null,
+          },
+        ], []])
+        .mockResolvedValueOnce([[], []])
+        .mockResolvedValueOnce([{ affectedRows: 1 }, []]);
+
+      const { POST } = await import("@/app/api/reports/install/route");
+      const response = await POST(new Request("http://localhost/api/reports/install", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ itemId, formUrl }),
+      }));
+
+      expect(response.status).toBe(201);
+      expect(mocks.requirePermission).toHaveBeenCalledWith(userId, "jobs.view");
+      expect(mocks.connection.commit).toHaveBeenCalledOnce();
+    },
+  );
 
   it("rejects non-Microsoft Forms URLs before opening a database connection", async () => {
     const { POST } = await import("@/app/api/reports/install/route");

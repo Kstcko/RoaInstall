@@ -1,5 +1,10 @@
 document.addEventListener('DOMContentLoaded', async () => {
   if (!await AppAuth.requireProtectedPage()) return;
+  try {
+    await AppShell.mount();
+  } catch (error) {
+    AppShell.showError(error);
+  }
 
   const form = document.getElementById('installReportForm');
   const taskSelect = document.getElementById('reportTask');
@@ -18,6 +23,7 @@ document.addEventListener('DOMContentLoaded', async () => {
   let items = [];
   let activeItemId = '';
   let isAdmin = false;
+  let isIntern = false;
 
   const request = async (action, data = {}) => {
     let response;
@@ -64,6 +70,12 @@ document.addEventListener('DOMContentLoaded', async () => {
 
   form.addEventListener('submit', async event => {
     event.preventDefault();
+    if (isIntern) {
+      message.textContent = 'Intern สามารถดูรายงานได้อย่างเดียว';
+      submitButton.disabled = true;
+      form.hidden = true;
+      return;
+    }
     message.textContent = '';
     if (!form.reportValidity()) return;
 
@@ -97,6 +109,10 @@ document.addEventListener('DOMContentLoaded', async () => {
 
   confirmButton.addEventListener('click', async () => {
     confirmMessage.textContent = '';
+    if (isIntern) {
+      confirmMessage.textContent = 'Intern สามารถดูรายงานได้อย่างเดียว';
+      return;
+    }
     const responseReference = responseReferenceInput.value.trim();
     if (!responseReference || responseReference.length > 255) {
       confirmMessage.textContent = 'กรุณาระบุ Reference ที่ตรวจสอบแล้ว';
@@ -115,19 +131,24 @@ document.addEventListener('DOMContentLoaded', async () => {
     }
   });
 
-  form.hidden = false;
+  form.hidden = true;
   submitButton.disabled = true;
   try {
-    const [result, session] = await Promise.all([
+    const [result, reportList, session] = await Promise.all([
       request('eligible'),
+      request('list'),
       AppAuth.getServerSession(),
     ]);
-    if (!Array.isArray(result.items) || !Array.isArray(result.reports)) {
+    if (!Array.isArray(result.items) || !Array.isArray(reportList.reports)) {
       throw new Error('ข้อมูลรายการ S/N สำหรับ Report ไม่ถูกต้อง');
     }
     items = result.items;
     isAdmin = session.user?.role === 'admin';
-    renderSessions(result.reports);
+    isIntern = session.user?.role === 'intern';
+    form.hidden = isIntern;
+    successPanel.hidden = true;
+    confirmSection.hidden = isIntern;
+    renderSessions(reportList.reports);
     taskSelect.replaceChildren(new Option('เลือกรายการ S/N ที่ติดตั้งเสร็จแล้ว', ''));
     items.forEach(item => {
       taskSelect.add(new Option(`${item.jobNumber} • ${item.serialNumber} • ${item.itemName}`, item.id));
@@ -139,7 +160,7 @@ document.addEventListener('DOMContentLoaded', async () => {
       items.find(item => String(item.jobId) === requestedId);
     if (requestedItem) taskSelect.value = requestedItem.id;
     taskSelect.disabled = items.length === 0;
-    submitButton.disabled = items.length === 0;
+    submitButton.disabled = isIntern || items.length === 0;
     if (!items.length) message.textContent = 'ไม่มี S/N ที่ติดตั้งเสร็จและรอจัดการ Report';
     updateSelectedItem();
   } catch (error) {

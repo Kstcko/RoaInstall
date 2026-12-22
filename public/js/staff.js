@@ -1,20 +1,24 @@
 // เตรียมหน้าพนักงาน ตรวจสิทธิ์ และผูกการจัดการบัญชี/Role
 document.addEventListener('DOMContentLoaded', async () => {
   if (!await AppAuth.requireProtectedPage()) return;
+  try {
+    await AppShell.mount();
+  } catch (error) {
+    AppShell.showError(error);
+  }
 
-  const roleLabels = {
-    admin: 'Admin',
-    store: 'Store',
-    user: 'User',
-    head_technician: 'หัวหน้าช่าง'
-  };
-  const editableRoles = ['admin', 'store', 'user', 'head_technician'];
   const staffList = document.getElementById('staffList');
   const staffCount = document.getElementById('staffCount');
   const staffStatus = document.getElementById('staffStatus');
   const staffMessage = document.getElementById('staffMessage');
   const searchInput = document.getElementById('staffSearch');
   const roleFilter = document.getElementById('roleFilter');
+  const roleLabels = Object.fromEntries(
+    [...roleFilter.options]
+      .filter(option => option.value)
+      .map(option => [option.value, option.textContent.trim()])
+  );
+  const editableRoles = [...roleFilter.options].map(option => option.value).filter(Boolean);
   const permissionRole = document.getElementById('permissionRole');
   const permissionNote = document.getElementById('permissionNote');
   const savePermissionsButton = document.getElementById('savePermissionsButton');
@@ -433,6 +437,16 @@ document.addEventListener('DOMContentLoaded', async () => {
     addEmployeeError.textContent = '';
     const submitButton = addEmployeeForm.querySelector('[type="submit"]');
     const data = new FormData(addEmployeeForm);
+    const password = data.get('password');
+    const confirmation = data.get('confirmPassword');
+    if (typeof password !== 'string' || password.length < 8 || password.length > 16) {
+      addEmployeeError.textContent = 'รหัสผ่านต้องมีความยาว 8–16 ตัวอักษร';
+      return;
+    }
+    if (password !== confirmation) {
+      addEmployeeError.textContent = 'รหัสผ่านทั้งสองช่องไม่ตรงกัน';
+      return;
+    }
     submitButton.disabled = true;
     try {
       const result = await request('createEmployee', {
@@ -442,7 +456,7 @@ document.addEventListener('DOMContentLoaded', async () => {
         displayName: `${String(data.get('firstName') || '').trim()} ${String(data.get('lastName') || '').trim()}`.trim(),
         email: data.get('email'),
         role: data.get('role'),
-        password: data.get('password')
+        password
       });
       closeAddEmployeeDialog();
       staffMessage.textContent = result.message;

@@ -4,8 +4,9 @@ RoaInstall is a Next.js application using TiDB Cloud through server-side Route H
 
 ## Architecture
 
-- **Frontend (actual website):** the nine original HTML pages, their CSS, and their browser JavaScript. The pages served to users live in `public/` and are reached through Next.js `rewrites()` in `next.config.ts`:
-  - `/` → `/index.html`
+- **Frontend (actual website):** the nine original HTML pages, their CSS, and their browser JavaScript. The pages served to users live in `public/` and are reached through Next.js `rewrites()` and `redirects()` in `next.config.ts`:
+  - `/` → `/Login.html` (`rewrites()`)
+  - `/index.html` → `/login` (temporary `redirects()`)
   - `/login` → `/Login.html`
   - `/register` → `/Register.html`
   - `/profile` → `/Profile.html`
@@ -14,6 +15,7 @@ RoaInstall is a Next.js application using TiDB Cloud through server-side Route H
   - `/install` and `/services` → `/services.html`
   - `/staff` → `/Staff.html`
   - `/install/new` and `/work` → `/Work.html`
+- `/install` and `/services` share the legacy `services.html` document; the browser selects the Dashboard or all-jobs view from the current route. Authenticated pages share the permission-filtered navigation shell in `public/js/core/app-shell.js` and `public/css/app-shell.css`.
 - **API Compatibility Layer:** `public/js/api-compat.js` adapts the functional browser pages to the Next.js API (adds CSRF headers, same-origin credentials, and maps legacy calls to API routes). The registration page is informational and does not call an API.
 - **Backend:** Next.js App Router route handlers under `src/app/api/`, plus shared server utilities in `src/lib/`.
 - **Database:** TiDB Cloud by default, accessed through the lazy shared pool in `src/lib/db.ts`. `src/lib/database-config.mjs` validates `DATABASE_URL` or discrete `DATABASE_*` settings and owns the `mysql2` pool options. The same setup is used by the admin bootstrap script.
@@ -30,11 +32,13 @@ RoaInstall is a Next.js application using TiDB Cloud through server-side Route H
 │   │   └── legacy-*.css         # Legacy styles imported by the root layout
 │   └── lib/                     # db, auth, permissions, csrf, rate-limit, audit, email, request helpers
 ├── scripts/                     # Operational scripts (create-admin.mjs)
+├── tests/integration/           # Isolated TiDB integration-test setup and fixtures
 ├── public/                      # Served frontend: 9 HTML pages + css/ + js/ (includes api-compat.js)
 ├── data/                        # Local protected data; user data and backups are not source files
 ├── docs/PROJECT_STRUCTURE.md    # This document
 ├── AGENTS.md                    # Repository guidance retained for Copilot/agent tooling
 ├── next.config.ts               # Next.js config and HTML rewrites
+├── vitest.integration.config.ts  # Separate Integration Test runner configuration
 ├── package.json                 # Scripts and dependencies
 ├── tsconfig.json                # TypeScript config
 └── .env.example                 # Placeholder env names only; never put secrets here
@@ -55,7 +59,9 @@ External archive locations on this workstation:
 | Shared TypeScript type | `src/types/` or beside its only consumer |
 | Database schema change | Reviewed SQL executed directly against the intended TiDB database |
 | Local maintenance script | `scripts/` |
+| Integration tests | `tests/integration/` with `vitest.integration.config.ts`; dedicated Integration variables and target guard required |
 | Served frontend page/asset | `public/` (HTML, `public/css`, `public/js`) |
+| Shared authenticated navigation/layout | `public/js/core/app-shell.js` and `public/css/app-shell.css` |
 | Repository development guidance | `AGENTS.md` |
 | Legacy source archive | `C:\RoaInstall-External\legacy\` (not part of the application) |
 | Kilo plans archive | `C:\RoaInstall-External\development-tools\kilo\` |
