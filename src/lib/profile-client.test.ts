@@ -4,11 +4,19 @@ import { JSDOM } from "jsdom";
 import { describe, expect, it, vi } from "vitest";
 
 const profileSource = readFileSync(new URL("../../public/js/profile.js", import.meta.url), "utf8");
+const appShellSource = readFileSync(new URL("../../public/js/core/app-shell.js", import.meta.url), "utf8");
 const profilePage = readFileSync(new URL("../../public/Profile.html", import.meta.url), "utf8");
 const passwordLengthError = "รหัสผ่านต้องมีความยาว 8–16 ตัวอักษร";
+const defaultProfileAvatar = "/images/blank-profile.PNG";
 
-type FakeEvent = { preventDefault?: () => void };
+type FakeEvent = { preventDefault?: () => void; target?: FakeElement };
 type FakeListener = (event: FakeEvent) => unknown;
+type FakeImageFile = { type: string; size: number };
+
+type AppShellApi = {
+  getRoleLabel: (role: string) => string;
+  setAvatar: (image: FakeElement, avatarUrl?: string | null) => void;
+};
 
 class FakeElement {
   hidden = false;
@@ -17,7 +25,8 @@ class FakeElement {
   disabled = false;
   src = "";
   alt = "";
-  files: unknown[] = [];
+  onerror: (() => void) | null = null;
+  files: FakeImageFile[] = [];
   focus = vi.fn();
   listeners = new Map<string, FakeListener>();
   classList = { add: vi.fn(), remove: vi.fn() };
@@ -34,6 +43,21 @@ class FakeElement {
 
   trigger(type: string, event: FakeEvent = {}) {
     return this.listeners.get(type)?.(event);
+  }
+}
+
+class FakeFileReader {
+  result: string | null = null;
+  pending: Promise<unknown> = Promise.resolve();
+  listeners = new Map<string, FakeListener>();
+
+  addEventListener(type: string, listener: FakeListener) {
+    this.listeners.set(type, listener);
+  }
+
+  readAsDataURL() {
+    this.result = "data:image/png;base64,bmV3";
+    this.pending = Promise.resolve(this.listeners.get("load")?.({}));
   }
 }
 
@@ -85,6 +109,13 @@ function createProfile(
   cachedUser: ReturnType<typeof makeUser> | null = null,
 ) {
   const elements = new Map(elementIds.map((id) => [id, new FakeElement()]));
+  const fileReaders: FakeFileReader[] = [];
+  class TestFileReader extends FakeFileReader {
+    constructor() {
+      super();
+      fileReaders.push(this);
+    }
+  }
   let start: FakeListener | undefined;
   const document = {
     addEventListener: (type: string, listener: FakeListener) => {
@@ -99,7 +130,16 @@ function createProfile(
     logout: vi.fn(),
   };
   const AppDialogs = { confirm: vi.fn(async () => true), alert: vi.fn(async () => {}) };
-  const AppShell = { mount: vi.fn(async () => {}), showError: vi.fn() };
+  const shellContext: { window: { AppShell?: AppShellApi } } = { window: {} };
+  runInNewContext(appShellSource, shellContext);
+  const shell = shellContext.window.AppShell;
+  if (!shell) throw new Error("App shell module was not initialized");
+  const AppShell = {
+    mount: vi.fn(async () => {}),
+    showError: vi.fn(),
+    getRoleLabel: shell.getRoleLabel,
+    setAvatar: shell.setAvatar,
+  };
   const context = {
     document,
     window: { location: { reload: vi.fn() } },
@@ -107,7 +147,7 @@ function createProfile(
     AppApi: { users },
     AppDialogs,
     AppShell,
-    FileReader: class {},
+    FileReader: TestFileReader,
   };
   runInNewContext(profileSource, context);
 
@@ -115,6 +155,7 @@ function createProfile(
     elements,
     AppAuth,
     AppApi: context.AppApi,
+    fileReaders,
     start: async () => {
       if (!start) throw new Error("Profile startup handler was not registered");
       await start({});
@@ -133,6 +174,11 @@ describe("Profile client session and form behavior", () => {
     }
     expect(document.querySelector("label[for='newPasswordInput']")?.textContent)
       .toContain("8–16 ตัวอักษร");
+    expect(document.getElementById("profileRole")?.getAttribute("translate")).toBe("no");
+    expect(document.getElementById("profileRole")?.classList.contains("notranslate")).toBe(true);
+    expect(document.getElementById("profileImage")?.getAttribute("src")).toBe(defaultProfileAvatar);
+    expect(profilePage).not.toContain("pravatar.cc");
+    expect(profileSource).not.toContain("pravatar.cc");
   });
 
   it("hides every Profile mutation action for Intern while keeping read-only data visible", async () => {
@@ -162,6 +208,15 @@ describe("Profile client session and form behavior", () => {
     }
   });
 
+  it("uses the shared Admin label without replacing the account name", async () => {
+    const profile = createProfile(async () => ({ user: makeUser("Admin Display Name", "admin") }));
+
+    await profile.start();
+
+    expect(profile.elements.get("profileName")?.textContent).toBe("Admin Display Name");
+    expect(profile.elements.get("profileRole")?.textContent).toBe("Admin");
+  });
+
   it("does not submit Profile mutations for Intern", async () => {
     const users = vi.fn(async () => new Response(JSON.stringify({ ok: true }), { status: 200 }));
     const profile = createProfile(
@@ -186,7 +241,65 @@ describe("Profile client session and form behavior", () => {
     expect(profile.AppAuth.getCurrentUser).not.toHaveBeenCalled();
     expect(profile.elements.get("profileName")?.textContent).toBe("Server Name");
     expect(profile.elements.get("profileImage")?.src).toBe("/avatar.png");
+    expect(serverUser.avatar).toBe("/avatar.png");
     expect(profile.AppAuth.setCurrentUser).toHaveBeenCalledWith(serverUser);
+  });
+
+  it("uses the default avatar only in the UI when the user has no avatar", async () => {
+    const user = makeUser("No Avatar");
+    user.avatar = "";
+    const users = vi.fn(async () => new Response(JSON.stringify({ ok: true }), { status: 200 }));
+    const profile = createProfile(async () => ({ user }), users);
+
+    await profile.start();
+
+    expect(profile.elements.get("profileImage")?.src).toBe(defaultProfileAvatar);
+    expect(user.avatar).toBe("");
+    expect(profile.AppAuth.setCurrentUser).toHaveBeenCalledWith(user);
+    expect(users).not.toHaveBeenCalled();
+  });
+
+  it("falls back visually when a saved avatar fails to load without changing its URL", async () => {
+    const user = makeUser("Saved Avatar");
+    const users = vi.fn(async () => new Response(JSON.stringify({ ok: true }), { status: 200 }));
+    const profile = createProfile(async () => ({ user }), users);
+
+    await profile.start();
+
+    const image = profile.elements.get("profileImage");
+    expect(image?.src).toBe("/avatar.png");
+    image?.onerror?.();
+    expect(image?.src).toBe(defaultProfileAvatar);
+    expect(user.avatar).toBe("/avatar.png");
+    expect(profile.AppAuth.setCurrentUser).toHaveBeenCalledWith(user);
+    expect(users).not.toHaveBeenCalled();
+  });
+
+  it("shows the API-returned avatar after a successful upload without uploading the default", async () => {
+    const originalUser = makeUser("Existing Avatar");
+    const uploadedUser = { ...makeUser("Existing Avatar"), avatar: "/new-avatar.png" };
+    const users = vi.fn(async (action: string) => new Response(JSON.stringify(
+      action === "updateAvatar"
+        ? { user: uploadedUser, message: "updated" }
+        : { ok: true },
+    ), { status: 200 }));
+    const profile = createProfile(async () => ({ user: originalUser }), users);
+
+    await profile.start();
+    const input = profile.elements.get("profileImageInput");
+    if (!input) throw new Error("Profile image input was not found");
+    input.files = [{ type: "image/png", size: 100 }];
+    await input.trigger("change", { target: input });
+    await profile.fileReaders[0]?.pending;
+
+    expect(users).toHaveBeenCalledWith("updateAvatar", { avatar: "data:image/png;base64,bmV3" });
+    expect(profile.elements.get("profileImage")?.src).toBe("/new-avatar.png");
+    expect(uploadedUser.avatar).toBe("/new-avatar.png");
+    expect(profile.AppAuth.setCurrentUser).toHaveBeenLastCalledWith(uploadedUser);
+
+    const reloadedProfile = createProfile(async () => ({ user: uploadedUser }));
+    await reloadedProfile.start();
+    expect(reloadedProfile.elements.get("profileImage")?.src).toBe("/new-avatar.png");
   });
 
   it("shows signed-out state for an HTTP 401 session response", async () => {

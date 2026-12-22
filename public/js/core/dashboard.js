@@ -73,6 +73,74 @@
     return `<option value="${nextStatus}" selected>${label}</option>`;
   }
 
+  function getStatusSummary(tasks) {
+    if (!Array.isArray(tasks) ||
+      tasks.some(task => !task || !Object.prototype.hasOwnProperty.call(statusLabels, task.status))) {
+      return null;
+    }
+
+    const counts = Object.fromEntries(
+      Object.keys(statusLabels).map(status => [status, tasks.filter(task => task.status === status).length]),
+    );
+    return { total: tasks.length, counts };
+  }
+
+  function getRecentTasks(tasks, limit = 5) {
+    if (!Array.isArray(tasks)) return null;
+    if (!Number.isSafeInteger(limit) || limit < 0) throw new RangeError('Dashboard task limit must be a non-negative integer');
+
+    return tasks
+      .map((task, index) => {
+        const date = Date.parse(String(task.createdAt || task.date || ''));
+        return { task, index, timestamp: Number.isFinite(date) ? date : 0 };
+      })
+      .sort((first, second) => second.timestamp - first.timestamp || first.index - second.index)
+      .slice(0, limit)
+      .map(entry => entry.task);
+  }
+
+  function renderSummaryCards(container, tasks) {
+    const message = container.querySelector('#dashboardSummaryMessage');
+    const cards = container.querySelector('#dashboardSummaryCards');
+    if (!message || !cards) throw new Error('Dashboard summary is missing required elements');
+
+    const summary = getStatusSummary(tasks);
+    if (!summary) {
+      renderSummaryError(container, 'ข้อมูล SO ไม่ครบหรือไม่รู้จัก จึงไม่สามารถสรุปจำนวนได้');
+      return null;
+    }
+
+    const values = {
+      total: summary.total,
+      waiting: summary.counts.waiting,
+      progress: summary.counts.progress,
+      done: summary.counts.done,
+    };
+    Object.entries(values).forEach(([key, value]) => {
+      const target = container.querySelector(`[data-dashboard-count="${key}"]`);
+      if (!target) throw new Error(`Dashboard summary is missing ${key} count`);
+      target.textContent = String(value);
+    });
+
+    cards.hidden = false;
+    message.hidden = summary.total > 0;
+    message.dataset.state = summary.total > 0 ? 'ready' : 'empty';
+    message.textContent = summary.total > 0 ? '' : 'ยังไม่มีข้อมูล SO';
+    container.setAttribute('aria-busy', 'false');
+    return summary;
+  }
+
+  function renderSummaryError(container, text) {
+    const message = container.querySelector('#dashboardSummaryMessage');
+    const cards = container.querySelector('#dashboardSummaryCards');
+    if (!message || !cards) throw new Error('Dashboard summary is missing required elements');
+    message.textContent = text;
+    message.dataset.state = 'error';
+    message.hidden = false;
+    cards.hidden = true;
+    container.setAttribute('aria-busy', 'false');
+  }
+
   function renderStatusChart(container, tasks) {
     const document = container.ownerDocument;
     const message = container.querySelector('#statusChartMessage');
@@ -178,6 +246,10 @@
     applyPageMode,
     matchesTaskFilter,
     getStatusOptions,
+    getStatusSummary,
+    getRecentTasks,
+    renderSummaryCards,
+    renderSummaryError,
     renderStatusChart,
     renderStatusChartError
   };

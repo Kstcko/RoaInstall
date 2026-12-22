@@ -1,13 +1,5 @@
 // โหลดโปรไฟล์และผูกการแก้ไขข้อมูลเมื่อหน้าเว็บพร้อม
 document.addEventListener('DOMContentLoaded', async () => {
-  const roleLabels = {
-    admin: 'Admin',
-    store: 'Store',
-    user: 'User',
-    head_technician: 'หัวหน้าช่าง',
-    technician: 'ช่าง',
-    intern: 'นักศึกษาฝึกงาน',
-  };
   const profileInfo = document.getElementById('profileInfo');
   const profileMessage = document.getElementById('profileMessage');
   const loginButton = document.getElementById('loginButton');
@@ -73,8 +65,8 @@ document.addEventListener('DOMContentLoaded', async () => {
     document.getElementById('profileName').textContent = fullName;
     document.getElementById('profileEmail').textContent = user.email || '-';
     document.getElementById('profilePhone').textContent = user.phone || '-';
-    document.getElementById('profileRole').textContent = roleLabels[user.role] || 'ยังไม่ได้กำหนด';
-    document.getElementById('profileImage').src = user.avatar || 'https://i.pravatar.cc/128?img=12';
+    document.getElementById('profileRole').textContent = AppShell.getRoleLabel(user.role) || 'ยังไม่ได้กำหนด';
+    AppShell.setAvatar(document.getElementById('profileImage'), user.avatar);
     document.getElementById('profileImage').alt = `รูปโปรไฟล์ของ ${fullName}`;
     updateAvatarStyle(user.avatarStyle || 'circle');
 

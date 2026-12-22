@@ -29,12 +29,12 @@ const nextConfig: NextConfig = {
   },
   async redirects() {
     return [
+      { source: "/", destination: "/login", permanent: false },
       { source: "/index.html", destination: "/login", permanent: false },
     ];
   },
   async rewrites() {
     return [
-      { source: "/", destination: "/Login.html" },
       { source: "/login", destination: "/Login.html" },
       { source: "/register", destination: "/Register.html" },
       { source: "/profile", destination: "/Profile.html" },

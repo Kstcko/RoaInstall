@@ -12,6 +12,17 @@ type DashboardApi = {
     filter: string,
     user: { id: string },
   ) => boolean;
+  getStatusSummary: (
+    tasks: Record<string, unknown>[],
+  ) => { total: number; counts: Record<string, number> } | null;
+  getRecentTasks: (
+    tasks: Record<string, unknown>[],
+    limit?: number,
+  ) => Record<string, unknown>[] | null;
+  renderSummaryCards: (
+    container: HTMLElement,
+    tasks: Record<string, unknown>[],
+  ) => { total: number; counts: Record<string, number> } | null;
   renderStatusChart: (
     container: HTMLElement,
     tasks: Record<string, unknown>[],
@@ -21,7 +32,9 @@ type DashboardApi = {
 
 type AppShellApi = {
   getNavigation: (permissions: Record<string, boolean>) => { key: string; path: string }[];
+  getRoleLabel: (role: string) => string;
   mount: () => Promise<void>;
+  setAvatar: (image: HTMLImageElement, avatarUrl?: string | null) => void;
 };
 
 const dashboardSource = readFileSync(
@@ -79,11 +92,38 @@ function createStatusChart() {
   return container;
 }
 
+function createSummaryCards() {
+  const dom = new JSDOM(`
+    <section id="summary" aria-busy="true">
+      <p id="dashboardSummaryMessage" data-state="loading"></p>
+      <div id="dashboardSummaryCards" hidden>
+        <strong data-dashboard-count="total">—</strong>
+        <strong data-dashboard-count="waiting">—</strong>
+        <strong data-dashboard-count="progress">—</strong>
+        <strong data-dashboard-count="done">—</strong>
+      </div>
+    </section>
+  `);
+  const container = dom.window.document.getElementById("summary");
+  if (!container) throw new Error("Dashboard summary container was not created");
+  return container;
+}
+
 async function loadMainDashboard(
   taskResult: Record<string, unknown>[] | Error | Promise<Record<string, unknown>[]>,
   role = "user",
 ) {
   const dom = new JSDOM(`
+    <section id="dashboardSummary" aria-busy="true">
+      <p id="dashboardSummaryMessage" data-state="loading">กำลังโหลดข้อมูล SO...</p>
+      <div id="dashboardSummaryCards" hidden>
+        <strong data-dashboard-count="total">—</strong>
+        <strong data-dashboard-count="waiting">—</strong>
+        <strong data-dashboard-count="progress">—</strong>
+        <strong data-dashboard-count="done">—</strong>
+      </div>
+    </section>
+    <table><tbody id="dashboardRecentTaskList"></tbody></table>
     <table><tbody id="taskList"></tbody></table>
     <div id="taskDetailsDialog" hidden>
       <h2 id="taskDetailsTitle"></h2>
@@ -230,7 +270,7 @@ describe("job filtering and permissions", () => {
     expect(dashboardStats?.hidden).toBe(false);
     expect(jobsTable?.hidden).toBe(true);
     expect(document.getElementById("reports")).toBeNull();
-    expect(document.querySelectorAll(".s-stat")).toHaveLength(0);
+    expect(document.querySelectorAll(".dashboard-summary-card")).toHaveLength(4);
     expect(jobsToolbar?.hidden).toBe(true);
     expect(dashboard.applyPageMode(document, "/services")).toBe("jobs");
     expect(document.title).toBe("งานทั้งหมด | Install");
@@ -242,7 +282,8 @@ describe("job filtering and permissions", () => {
 
   it("renders four job columns and opens the existing SO details from any row cell", async () => {
     const document = new JSDOM(servicesSource).window.document;
-    const headers = [...document.querySelectorAll("#activeTasksView .s-table thead th")]
+    const allJobsTable = document.querySelector("#taskList")?.closest("table");
+    const headers = [...(allJobsTable?.querySelectorAll("thead th") || [])]
       .map(header => header.textContent?.trim());
     expect(headers).toEqual([
       "เลขที่งาน (SO Number)",
@@ -266,7 +307,7 @@ describe("job filtering and permissions", () => {
         status: "waiting",
       }],
     }]);
-    const row = dom.window.document.querySelector<HTMLTableRowElement>("[data-task-row]");
+    const row = dom.window.document.querySelector<HTMLTableRowElement>("#taskList [data-task-row]");
     expect(row?.cells).toHaveLength(4);
     expect(row?.textContent).toContain("SO-001");
     expect(row?.textContent).toContain("2026-01-01");
@@ -339,6 +380,45 @@ describe("job filtering and permissions", () => {
       .toBe('<option value="progress" selected>กำลังดำเนินการ</option>');
     expect(dashboard.getStatusOptions("progress"))
       .toBe('<option value="done" selected>เสร็จแล้ว</option>');
+  });
+
+  it("summarizes all SO statuses and selects recent jobs without mutating source order", () => {
+    const dashboard = createDashboard();
+    const tasks = [
+      { taskId: "SO-OLD", status: "waiting", createdAt: "2026-01-01T00:00:00Z" },
+      { taskId: "SO-NEW", status: "done", createdAt: "2026-01-03T00:00:00Z" },
+      { taskId: "SO-MID", status: "progress", createdAt: "2026-01-02T00:00:00Z" },
+    ];
+
+    expect(dashboard.getStatusSummary(tasks)).toEqual({
+      total: 3,
+      counts: { waiting: 1, progress: 1, done: 1 },
+    });
+    expect(dashboard.getRecentTasks(tasks, 2)?.map(task => task.taskId)).toEqual(["SO-NEW", "SO-MID"]);
+    expect(tasks.map(task => task.taskId)).toEqual(["SO-OLD", "SO-NEW", "SO-MID"]);
+    expect(dashboard.getStatusSummary([...tasks, { status: "unknown" }])).toBeNull();
+  });
+
+  it("renders empty and populated summary cards from the complete SO list", () => {
+    const dashboard = createDashboard();
+    const container = createSummaryCards();
+
+    expect(dashboard.renderSummaryCards(container, [
+      { status: "waiting" },
+      { status: "progress" },
+      { status: "done" },
+      { status: "done" },
+    ])).toEqual({ total: 4, counts: { waiting: 1, progress: 1, done: 2 } });
+    expect([...container.querySelectorAll("[data-dashboard-count]")].map(item => item.textContent))
+      .toEqual(["4", "1", "1", "2"]);
+    expect(container.querySelector<HTMLElement>("#dashboardSummaryCards")?.hidden).toBe(false);
+    expect(container.querySelector<HTMLElement>("#dashboardSummaryMessage")?.hidden).toBe(true);
+    expect(container.getAttribute("aria-busy")).toBe("false");
+
+    dashboard.renderSummaryCards(container, []);
+    expect(container.querySelector<HTMLElement>("#dashboardSummaryMessage")?.dataset.state).toBe("empty");
+    expect(container.querySelector("#dashboardSummaryMessage")?.textContent).toBe("ยังไม่มีข้อมูล SO");
+    expect(container.querySelector("[data-dashboard-count='total']")?.textContent).toBe("0");
   });
 
   it.each(["done", null, undefined, "", "  ", "unknown"])(
@@ -429,6 +509,7 @@ describe("job filtering and permissions", () => {
 
     expect(document.querySelector("#statusChart")?.getAttribute("aria-busy")).toBe("true");
     expect(document.querySelector<HTMLElement>("#statusChartMessage")?.dataset.state).toBe("loading");
+    expect(document.querySelector("#dashboardSummary")?.getAttribute("aria-busy")).toBe("true");
 
     resolveTasks([]);
     await new Promise(resolve => setTimeout(resolve, 0));
@@ -447,6 +528,8 @@ describe("job filtering and permissions", () => {
       expect(document.querySelector("#statusChart")?.getAttribute("aria-busy")).toBe("false");
       expect(document.querySelector<HTMLElement>("#statusChartMessage")?.dataset.state).toBe("empty");
       expect(document.querySelector("#statusChartTotal")?.textContent).toBe("0");
+      expect(document.querySelector("[data-dashboard-count='total']")?.textContent).toBe("0");
+      expect(document.querySelector("#dashboardRecentTaskList")?.textContent).toContain("ยังไม่มี SO");
       expect(document.querySelector("#taskList")?.textContent).toContain("ยังไม่มี SO");
       expect(document.querySelector<HTMLElement>("#statusChartVisual")?.hidden).toBe(false);
 
@@ -463,6 +546,37 @@ describe("job filtering and permissions", () => {
     expect(document.querySelector("#statusChartMessage")?.textContent)
       .toContain("โหลดข้อมูล SO ไม่สำเร็จ");
     expect(document.querySelector<HTMLElement>("#statusChartVisual")?.hidden).toBe(true);
+    expect(document.querySelector<HTMLElement>("#dashboardSummaryMessage")?.dataset.state).toBe("error");
+    expect(document.querySelector("#dashboardRecentTaskList")?.textContent).toContain("โหลดข้อมูล SO ไม่สำเร็จ");
+
+    dom.window.close();
+  });
+
+  it("renders the five latest SOs in Dashboard with existing detail navigation", async () => {
+    const dom = await loadMainDashboard([
+      { id: "job-1", taskId: "SO-OLD", date: "2026-01-01", createdAt: "2026-01-01T00:00:00Z", dueAt: "2026-01-04", status: "waiting" },
+      { id: "job-2", taskId: "SO-MID", date: "2026-01-02", createdAt: "2026-01-02T00:00:00Z", dueAt: "2026-01-05", status: "progress" },
+      { id: "job-3", taskId: "SO-NEW", date: "2026-01-03", createdAt: "2026-01-03T00:00:00Z", dueAt: "2026-01-06", status: "done" },
+      { id: "job-4", taskId: "SO-NEWER", date: "2026-01-04", createdAt: "2026-01-04T00:00:00Z", dueAt: "2026-01-07", status: "waiting" },
+      { id: "job-5", taskId: "SO-MIDPLUS", date: "2026-01-05", createdAt: "2026-01-05T00:00:00Z", dueAt: "2026-01-08", status: "progress" },
+      { id: "job-6", taskId: "SO-LATEST", date: "2026-01-06", createdAt: "2026-01-06T00:00:00Z", dueAt: "2026-01-09", status: "done" },
+    ]);
+    const document = dom.window.document;
+    const rows = [...document.querySelectorAll("#dashboardRecentTaskList [data-task-row]")];
+
+    expect(rows.map(row => row.textContent?.replace(/\s+/g, " ").trim())).toEqual([
+      expect.stringContaining("SO-LATEST"),
+      expect.stringContaining("SO-MIDPLUS"),
+      expect.stringContaining("SO-NEWER"),
+      expect.stringContaining("SO-NEW"),
+      expect.stringContaining("SO-MID"),
+    ]);
+    expect(rows).toHaveLength(5);
+    expect(rows.every(row => row.querySelectorAll("td").length === 4)).toBe(true);
+
+    rows[0].querySelector<HTMLTableCellElement>("td:nth-child(2)")?.click();
+    expect(document.getElementById("taskDetailsDialog")?.hidden).toBe(false);
+    expect(document.getElementById("taskDetailsTitle")?.textContent).toContain("SO-LATEST");
 
     dom.window.close();
   });
@@ -512,6 +626,29 @@ describe("job filtering and permissions", () => {
     expect(shell.getNavigation({}).map(({ key }) => key)).toEqual(["profile"]);
     expect(shell.getNavigation({ "users.manage": true }).map(({ key }) => key))
       .toEqual(["staff", "profile"]);
+    expect(shell.getRoleLabel("admin")).toBe("Admin");
+    expect(shell.getRoleLabel("technician")).toBe("ช่างเทคนิค");
+  });
+
+  it("uses the PNG avatar for missing and broken shared-header images", () => {
+    const shell = createAppShell();
+    const dom = new JSDOM("<img alt=''>");
+    const image = dom.window.document.querySelector("img");
+    if (!image) throw new Error("Avatar image was not created");
+
+    shell.setAvatar(image, "");
+    expect(image.getAttribute("src")).toBe("/images/blank-profile.PNG");
+
+    shell.setAvatar(image, "/uploaded-avatar.png");
+    expect(image.getAttribute("src")).toBe("/uploaded-avatar.png");
+    image.dispatchEvent(new dom.window.Event("error"));
+    expect(image.getAttribute("src")).toBe("/images/blank-profile.PNG");
+    expect(image.hidden).toBe(false);
+    image.dispatchEvent(new dom.window.Event("error"));
+    expect(image.hidden).toBe(true);
+    expect(image.onerror).toBeNull();
+
+    dom.window.close();
   });
 
   it("builds the protected shared layout only with authorized links and the active route", async () => {
@@ -525,7 +662,7 @@ describe("job filtering and permissions", () => {
       window: {
         location: { pathname: string };
         AppApi: { tasks: () => Promise<{ ok: boolean; json: () => Promise<unknown> }> };
-        AppAuth: { getCurrentUser: () => { firstName: string; lastName: string; role: string } };
+        AppAuth: { getCurrentUser: () => { firstName: string; lastName: string; role: string; avatar?: string | null } };
         AppShell?: AppShellApi;
       };
     } = {
@@ -539,7 +676,7 @@ describe("job filtering and permissions", () => {
           }),
         },
         AppAuth: {
-          getCurrentUser: () => ({ firstName: "Test", lastName: "User", role: "user" }),
+          getCurrentUser: () => ({ firstName: "Test", lastName: "User", role: "admin" }),
         },
       },
     };
@@ -556,6 +693,14 @@ describe("job filtering and permissions", () => {
     expect(restrictedAction.hidden).toBe(true);
     expect(document.querySelector(".app-shell-breadcrumbs a")?.getAttribute("href")).toBe("/install");
     expect(document.querySelector("#appShellTitle")?.textContent).toBe("งานทั้งหมด");
+    const account = document.querySelector(".app-shell-account");
+    const role = account?.querySelector("small");
+    expect(account?.querySelector("strong")?.textContent).toBe("Test User");
+    expect(account?.querySelector("img")?.getAttribute("src")).toBe("/images/blank-profile.PNG");
+    expect(account?.querySelector(".app-shell-avatar-fallback")).toBeNull();
+    expect(role?.textContent).toBe("Admin");
+    expect(role?.getAttribute("translate")).toBe("no");
+    expect(role?.classList.contains("notranslate")).toBe(true);
   });
 
   it("keeps the jobs navigation active on the work form with a route-aware breadcrumb", async () => {
@@ -566,7 +711,7 @@ describe("job filtering and permissions", () => {
       window: {
         location: { pathname: string };
         AppApi: { tasks: () => Promise<{ ok: boolean; json: () => Promise<unknown> }> };
-        AppAuth: { getCurrentUser: () => { firstName: string; lastName: string; role: string } };
+        AppAuth: { getCurrentUser: () => { firstName: string; lastName: string; role: string; avatar?: string | null } };
         AppShell?: AppShellApi;
       };
     } = {

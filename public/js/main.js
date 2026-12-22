@@ -27,14 +27,6 @@ document.addEventListener('DOMContentLoaded', async function () {
 
   // ผูกส่วนบัญชีผู้ใช้กับข้อมูลจาก session และปุ่มหน้าเว็บ
   const setupAccount = () => {
-    const roleLabels = {
-      admin: 'Admin',
-      store: 'Store',
-      user: 'User',
-      head_technician: 'หัวหน้าช่าง',
-      technician: 'ช่างเทคนิค',
-      intern: 'นักศึกษาฝึกงาน',
-    };
     const accountName = document.getElementById('accountName');
     const accountRole = document.getElementById('accountRole');
     const accountImage = document.getElementById('accountImage');
@@ -43,8 +35,10 @@ document.addEventListener('DOMContentLoaded', async function () {
 
     const name = `${user.firstName || ''} ${user.lastName || ''}`.trim() || 'ผู้ใช้งาน';
     accountName.textContent = name;
-    accountRole.textContent = roleLabels[user.role] || 'ดูโปรไฟล์';
-    accountImage.src = user.avatar || 'https://i.pravatar.cc/64?img=12';
+    accountRole.textContent = AppShell.getRoleLabel(user.role) || 'ดูโปรไฟล์';
+    accountRole.classList.add('notranslate');
+    accountRole.setAttribute('translate', 'no');
+    AppShell.setAvatar(accountImage, user.avatar);
     accountImage.alt = `รูปโปรไฟล์ของ ${name}`;
   };
 
@@ -80,20 +74,44 @@ document.addEventListener('DOMContentLoaded', async function () {
   const renderDashboard = tasks => {
     const chart = document.getElementById('statusChart');
     if (!chart || !dashboardApi) return;
+    const summarySection = document.getElementById('dashboardSummary');
+    const recentTasks = document.getElementById('dashboardRecentTaskList');
+    const summary = summarySection ? dashboardApi.renderSummaryCards(summarySection, tasks) : null;
+    if (recentTasks) {
+      if (!summary) {
+        recentTasks.innerHTML = '<tr><td colspan="4" class="s-table-empty" role="alert">ไม่สามารถสรุปรายการ SO ได้</td></tr>';
+      } else {
+        const latestTasks = dashboardApi.getRecentTasks(tasks, 5);
+        recentTasks.innerHTML = latestTasks.length ? latestTasks.map(task => `
+          <tr data-task-row="${escapeText(task.id)}">
+            <td><button class="s-job-number" type="button" data-view-task="${escapeText(task.id)}" aria-label="เปิดรายละเอียด SO ${escapeText(task.taskId || task.id)}">${escapeText(task.taskId || task.id)}</button></td>
+            <td>${escapeText(task.date || '-')}</td>
+            <td>${escapeText(task.dueAt || '-')}</td>
+            <td><span class="s-job-status status-${escapeText(task.status)}">${escapeText(statusNames[task.status])}</span></td>
+          </tr>
+        `).join('') : '<tr><td colspan="4" class="s-table-empty">ยังไม่มี SO</td></tr>';
+      }
+    }
     dashboardApi.renderStatusChart(chart, tasks);
     chart.setAttribute('aria-busy', 'false');
   };
 
-  const showDashboardError = () => {
+  const showDashboardError = (message = 'โหลดข้อมูล SO ไม่สำเร็จ จึงไม่สามารถคำนวณสัดส่วนได้') => {
     const chart = document.getElementById('statusChart');
     if (chart) {
       if (dashboardApi) {
-        dashboardApi.renderStatusChartError(chart, 'โหลดข้อมูล SO ไม่สำเร็จ จึงไม่สามารถคำนวณสัดส่วนได้');
+        dashboardApi.renderStatusChartError(chart, message);
       } else {
         const message = chart.querySelector('#statusChartMessage');
         if (message) message.textContent = 'Dashboard ไม่สามารถโหลดข้อมูลได้ กรุณาลองใหม่';
       }
       chart.setAttribute('aria-busy', 'false');
+    }
+    const summary = document.getElementById('dashboardSummary');
+    if (summary && dashboardApi) dashboardApi.renderSummaryError(summary, message);
+    const recentTasks = document.getElementById('dashboardRecentTaskList');
+    if (recentTasks) {
+      recentTasks.innerHTML = `<tr><td colspan="4" class="s-table-empty" role="alert">${escapeText(message)}</td></tr>`;
     }
   };
 
@@ -260,7 +278,7 @@ document.addEventListener('DOMContentLoaded', async function () {
   });
 
   /* ทำเครื่องหมายเมนูของหน้าปัจจุบัน */
-  const currentPage = window.location.pathname.split('/').pop() || 'index.html';
+  const currentPage = window.location.pathname.split('/').pop() || 'login';
   document.querySelectorAll('.i-top .nav-link').forEach(link => {
     const href = link.getAttribute('href');
     if (href === currentPage) {
@@ -435,18 +453,20 @@ document.addEventListener('DOMContentLoaded', async function () {
   };
 
   const setupTaskRowInteractions = () => {
-    const taskList = document.getElementById('taskList');
-    if (!taskList) return;
-    taskList.addEventListener('click', event => {
-      const target = event.target;
-      const row = target.closest('[data-task-row]');
-      if (!row) return;
-      if (target.closest('[data-select-task]')) {
-        toggleTaskSelection(row.dataset.taskRow);
-        return;
-      }
-      if (target.closest('button, input, select, textarea, a')) return;
-      row.querySelector('[data-view-task]')?.click();
+    ['taskList', 'dashboardRecentTaskList'].forEach(id => {
+      const taskList = document.getElementById(id);
+      if (!taskList) return;
+      taskList.addEventListener('click', event => {
+        const target = event.target;
+        const row = target.closest('[data-task-row]');
+        if (!row) return;
+        if (target.closest('[data-select-task]')) {
+          toggleTaskSelection(row.dataset.taskRow);
+          return;
+        }
+        if (target.closest('button, input, select, textarea, a')) return;
+        row.querySelector('[data-view-task]')?.click();
+      });
     });
   };
 
@@ -944,11 +964,7 @@ document.addEventListener('DOMContentLoaded', async function () {
         await TaskStore.getPermissions();
         updateDashboardNavigation();
         if (!TaskStore.hasPermission('dashboard.view')) {
-          dashboardApi.renderStatusChartError(
-            document.getElementById('statusChart'),
-            'บัญชีนี้ไม่มีสิทธิ์ดู Dashboard',
-          );
-          document.getElementById('statusChart').setAttribute('aria-busy', 'false');
+          showDashboardError('บัญชีนี้ไม่มีสิทธิ์ดู Dashboard');
           return;
         }
       }

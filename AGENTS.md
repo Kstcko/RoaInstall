@@ -10,7 +10,7 @@ This block is written and re-added by `next dev` — verify at `node_modules/nex
 
 ## RoaInstall architecture (confirmed)
 
-- Original HTML/CSS/JavaScript is the actual frontend. The nine original pages (`index.html`, `Login.html`, `Register.html`, `Profile.html`, `Report.html`, `ResetPassword.html`, `services.html`, `Staff.html`, `Work.html`) are served from `public/` through Next.js `rewrites()` in `next.config.ts` (for example `/` → `/index.html`, `/login` → `/Login.html`).
+- Original HTML/CSS/JavaScript is the actual frontend. The eight application pages (`Login.html`, `Register.html`, `Profile.html`, `Report.html`, `ResetPassword.html`, `services.html`, `Staff.html`, `Work.html`) are served from `public/` through Next.js `rewrites()` in `next.config.ts` (for example `/` and `/index.html` redirect to `/login`, which rewrites to `/Login.html`).
 - Root-level Legacy HTML, PHP, CSS, JavaScript, and assets are archived at `C:\RoaInstall-External\legacy\`; they are not Next.js runtime dependencies. Kilo-specific plans are archived at `C:\RoaInstall-External\development-tools\kilo\`.
 - Next.js is the backend: API Routes under `src/app/api/`, routing infrastructure, and application logic. TiDB Cloud is the database.
 - Do not convert the original HTML frontend into JSX or redesign any page.

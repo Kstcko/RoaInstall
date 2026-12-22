@@ -4,9 +4,8 @@ RoaInstall is a Next.js application using TiDB Cloud through server-side Route H
 
 ## Architecture
 
-- **Frontend (actual website):** the nine original HTML pages, their CSS, and their browser JavaScript. The pages served to users live in `public/` and are reached through Next.js `rewrites()` and `redirects()` in `next.config.ts`:
-  - `/` → `/Login.html` (`rewrites()`)
-  - `/index.html` → `/login` (temporary `redirects()`)
+- **Frontend (actual website):** the eight application HTML pages, their CSS, and their browser JavaScript. The pages served to users live in `public/` and are reached through Next.js `rewrites()` and `redirects()` in `next.config.ts`:
+  - `/` and `/index.html` → `/login` (temporary `redirects()`)
   - `/login` → `/Login.html`
   - `/register` → `/Register.html`
   - `/profile` → `/Profile.html`
@@ -33,7 +32,7 @@ RoaInstall is a Next.js application using TiDB Cloud through server-side Route H
 │   └── lib/                     # db, auth, permissions, csrf, rate-limit, audit, email, request helpers
 ├── scripts/                     # Operational scripts (create-admin.mjs)
 ├── tests/integration/           # Isolated TiDB integration-test setup and fixtures
-├── public/                      # Served frontend: 9 HTML pages + css/ + js/ (includes api-compat.js)
+├── public/                      # Served frontend: 8 application HTML pages + css/ + js/ (includes api-compat.js)
 ├── data/                        # Local protected data; user data and backups are not source files
 ├── docs/PROJECT_STRUCTURE.md    # This document
 ├── AGENTS.md                    # Repository guidance retained for Copilot/agent tooling

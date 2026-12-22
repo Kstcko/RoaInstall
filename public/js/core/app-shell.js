@@ -1,6 +1,8 @@
 (function (root) {
   'use strict';
 
+  const DEFAULT_PROFILE_AVATAR = '/images/blank-profile.PNG';
+
   const pageDefinitions = {
     dashboard: { title: 'Dashboard', path: '/install' },
     jobs: { title: 'งานทั้งหมด', path: '/services' },
@@ -17,6 +19,36 @@
     if (pathname === '/staff' || pathname === '/Staff.html') return 'staff';
     if (pathname === '/profile' || pathname === '/Profile.html') return 'profile';
     return 'work';
+  }
+
+  function getRoleLabel(role) {
+    return ({
+      admin: 'Admin',
+      store: 'Store',
+      user: 'User',
+      head_technician: 'หัวหน้าช่าง',
+      technician: 'ช่างเทคนิค',
+      intern: 'นักศึกษาฝึกงาน'
+    })[role] || '';
+  }
+
+  function setAvatar(image, avatarUrl) {
+    const source = typeof avatarUrl === 'string' && avatarUrl.trim()
+      ? avatarUrl
+      : DEFAULT_PROFILE_AVATAR;
+    let showingDefault = source === DEFAULT_PROFILE_AVATAR;
+
+    image.hidden = false;
+    image.onerror = () => {
+      if (showingDefault) {
+        image.onerror = null;
+        image.hidden = true;
+        return;
+      }
+      showingDefault = true;
+      image.src = DEFAULT_PROFILE_AVATAR;
+    };
+    image.src = source;
   }
 
   function getNavigation(permissions) {
@@ -152,27 +184,13 @@
     const accountDetails = document.createElement('span');
     const accountName = document.createElement('strong');
     accountName.textContent = `${user?.firstName || ''} ${user?.lastName || ''}`.trim() || 'ผู้ใช้งาน';
-    const initials = accountName.textContent.split(/\s+/).slice(0, 2).map(part => part[0]).join('');
-    let avatar;
-    if (user?.avatar) {
-      avatar = document.createElement('img');
-      avatar.src = user.avatar;
-      avatar.alt = '';
-    } else {
-      avatar = document.createElement('span');
-      avatar.className = 'app-shell-avatar-fallback';
-      avatar.setAttribute('aria-hidden', 'true');
-      avatar.textContent = initials;
-    }
+    const avatar = document.createElement('img');
+    avatar.alt = '';
+    setAvatar(avatar, user?.avatar);
     const accountRole = document.createElement('small');
-    accountRole.textContent = ({
-      admin: 'ผู้ดูแลระบบ',
-      store: 'Store',
-      user: 'User',
-      head_technician: 'หัวหน้าช่าง',
-      technician: 'ช่างเทคนิค',
-      intern: 'นักศึกษาฝึกงาน'
-    })[user?.role] || '';
+    accountRole.className = 'app-shell-account-role notranslate';
+    accountRole.setAttribute('translate', 'no');
+    accountRole.textContent = getRoleLabel(user?.role);
     accountDetails.append(accountName, accountRole);
     userLink.append(avatar, accountDetails);
     header.append(heading, userLink);
@@ -196,5 +214,5 @@
     }
   }
 
-  root.AppShell = { getNavigation, mount, setTitle, showError };
+  root.AppShell = { getNavigation, getRoleLabel, mount, setAvatar, setTitle, showError };
 })(window);
