@@ -11,6 +11,8 @@ const mocks = vi.hoisted(() => ({
     rollback: vi.fn(),
     release: vi.fn(),
   },
+  execute: vi.fn(),
+  verifyPassword: vi.fn(),
   requirePermission: vi.fn(),
   writeAuditLog: vi.fn(),
   validateCsrfToken: vi.fn(),
@@ -18,7 +20,7 @@ const mocks = vi.hoisted(() => ({
 
 vi.mock("@/lib/auth", () => ({
   getCurrentUser: mocks.getCurrentUser,
-  verifyPassword: vi.fn(),
+  verifyPassword: mocks.verifyPassword,
 }));
 vi.mock("@/lib/db", () => ({ getDatabase: mocks.getDatabase }));
 vi.mock("@/lib/permissions", () => ({ requirePermission: mocks.requirePermission }));
@@ -29,11 +31,11 @@ const actorId = "22222222-2222-4222-8222-222222222222";
 const jobId = "11111111-1111-4111-8111-111111111111";
 const itemId = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
 
-function createRequest() {
+function createRequest(status = "progress", credentials: Record<string, string> = {}) {
   return new Request(`http://localhost/api/jobs/${jobId}/items/${itemId}/status`, {
     method: "PATCH",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ status: "progress" }),
+    body: JSON.stringify({ status, ...credentials }),
   });
 }
 
@@ -41,11 +43,12 @@ describe("PATCH /api/jobs/[jobId]/items/[itemId]/status authorization", () => {
   beforeEach(() => {
     vi.clearAllMocks();
     mocks.getCurrentUser.mockResolvedValue({ id: actorId, role: "technician" });
-    mocks.getDatabase.mockReturnValue({ getConnection: mocks.getConnection });
+    mocks.getDatabase.mockReturnValue({ execute: mocks.execute, getConnection: mocks.getConnection });
     mocks.getConnection.mockResolvedValue(mocks.connection);
     mocks.requirePermission.mockResolvedValue(undefined);
     mocks.writeAuditLog.mockResolvedValue(undefined);
     mocks.validateCsrfToken.mockResolvedValue(true);
+    mocks.verifyPassword.mockResolvedValue(true);
     mocks.connection.execute.mockResolvedValue([[
       {
         status: "waiting",
@@ -82,8 +85,10 @@ describe("PATCH /api/jobs/[jobId]/items/[itemId]/status authorization", () => {
 
     const { PATCH } = await import("@/app/api/jobs/[jobId]/items/[itemId]/status/route");
     const response = await PATCH(createRequest(), { params: Promise.resolve({ jobId, itemId }) });
+    const body = await response.json();
 
     expect(response.status).toBe(200);
+    expect(body).toEqual({ ok: true, status: "progress" });
     expect(mocks.connection.commit).toHaveBeenCalledOnce();
   });
 
@@ -103,6 +108,31 @@ describe("PATCH /api/jobs/[jobId]/items/[itemId]/status authorization", () => {
     const response = await PATCH(createRequest(), { params: Promise.resolve({ jobId, itemId }) });
 
     expect(response.status).toBe(200);
+    expect(mocks.connection.commit).toHaveBeenCalledOnce();
+  });
+
+  it("returns the confirmed Done status after reauthentication", async () => {
+    mocks.execute.mockResolvedValue([[{ username: "test-user", password_hash: "hash" }], []]);
+    mocks.connection.execute.mockImplementation(async (query: string) => {
+      if (query.includes("SELECT id FROM install_jobs")) return [[{ id: jobId }], []];
+      return [[{
+        status: "progress",
+        serialNumber: "SN-001",
+        itemName: "Device",
+        mainAssigneeId: actorId,
+        assistantAssigneeId: null,
+      }], []];
+    });
+
+    const { PATCH } = await import("@/app/api/jobs/[jobId]/items/[itemId]/status/route");
+    const response = await PATCH(
+      createRequest("done", { username: "test-user", password: "valid-password" }),
+      { params: Promise.resolve({ jobId, itemId }) },
+    );
+
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual({ ok: true, status: "done" });
+    expect(mocks.verifyPassword).toHaveBeenCalledWith("valid-password", "hash");
     expect(mocks.connection.commit).toHaveBeenCalledOnce();
   });
 

@@ -30,10 +30,12 @@ const task = {
 
 function createHarness({
   role = "user",
+  userId = "current-user",
   permissions = { "jobs.view": true, "progress.view": true },
   records = [task],
 }: {
   role?: string;
+  userId?: string;
   permissions?: Record<string, boolean>;
   records?: typeof task[];
 } = {}) {
@@ -45,6 +47,13 @@ function createHarness({
       <div id="taskDetailsContent"></div>
       <button id="closeTaskDetails" type="button">ปิด</button>
     </div>
+    <div id="statusDialog" hidden>
+      <form id="statusForm">
+        <input id="statusUsername" name="username">
+        <input id="statusPassword" name="password">
+        <div id="statusReauthFields" hidden><input name="username"><input name="password"></div>
+      </form>
+    </div>
     <div class="s-status-dialog" id="itemProgressDialog" hidden></div>
   `, { url: "http://localhost/services" });
   const mutationCalls = {
@@ -52,15 +61,22 @@ function createHarness({
     assign: vi.fn(),
     changeStatus: vi.fn(),
     remove: vi.fn(),
+    updateItemStatus: vi.fn(async (_jobId, _itemId, status) => ({ status })),
   };
   const store = {
     hasPermission: vi.fn(permission => permissions[permission] === true),
+    canManageItem: vi.fn((item, permission, user) => {
+      if (permissions[permission] !== true || !["head_technician", "technician"].includes(user?.role)) return false;
+      if (user.role === "head_technician") return true;
+      return [item.assignedUserId, item.assistantUserId].some(id => id === user.id);
+    }),
     ...mutationCalls,
   };
   const context = {
     window: dom.window,
     document: dom.window.document,
     TaskStore: store,
+    AppAuth: { getCurrentUser: () => ({ id: userId, role }) },
   };
   runInNewContext(detailsSource, context);
   const taskDetailsUI = (dom.window as unknown as {
@@ -68,7 +84,6 @@ function createHarness({
       renderAction: (item: typeof task) => string;
       renderDetails: (
         item: typeof task,
-        actions?: string,
         renderItemActions?: (
           record: typeof task,
           item: typeof task.items[number],
@@ -80,6 +95,7 @@ function createHarness({
       ) => string;
       setup: (options: {
         getTask: (id: string) => typeof task | undefined;
+        onItemStatusUpdated?: () => Promise<void>;
         canOpenReportForm?: (
           record: typeof task,
           item: typeof task.items[number],
@@ -161,7 +177,7 @@ describe("Read-only SO details UI", () => {
     expect(dom.window.document.getElementById("taskDetailsContent")?.textContent).toContain("SN-001");
   });
 
-  it("renders one six-column row per S/N and restricts the Forms action to eligible S/Ns", () => {
+  it("renders one seven-column row per S/N and restricts the Forms action to eligible S/Ns", () => {
     const { dom, taskDetailsUI } = createHarness();
     const multiItemTask = {
       ...task,
@@ -190,7 +206,6 @@ describe("Read-only SO details UI", () => {
     dom.window.document.getElementById("taskDetailsContent")!.innerHTML =
       taskDetailsUI.renderDetails(
         multiItemTask,
-        "",
         undefined,
         (_record, item) => item.status === "done" && item.assignedUserId === "current-user",
       );
@@ -205,15 +220,14 @@ describe("Read-only SO details UI", () => {
       "ช่างช่วยเหลือ (Assistant)",
       "สถานะ",
       "Report",
+      "Progress",
     ]);
     expect(rows).toHaveLength(2);
-    expect(rows[0].querySelectorAll("td")).toHaveLength(6);
+    expect(rows[0].querySelectorAll("td")).toHaveLength(7);
     expect(rows[0].children[0].textContent).toBe("SO-001");
     expect(rows[0].children[1].textContent).toContain("SN-001");
     expect(rows[0].children[2].textContent).toContain("Main Tech");
     expect(rows[0].children[3].textContent).toContain("Assistant Tech");
-    expect(rows[0].querySelector("[data-item-progress]")?.getAttribute("data-serial-number"))
-      .toBe("SN-001");
     expect(rows[1].children[2].textContent).toContain("ยังไม่มอบหมาย");
     expect(rows[1].children[3].textContent).toContain("ยังไม่มอบหมาย");
     expect(rows[1].children[4].textContent).toContain("เสร็จแล้ว");
@@ -224,6 +238,10 @@ describe("Read-only SO details UI", () => {
       .toBe("https://forms.office.com/Pages/ResponsePage.aspx?id=2uUTEl7hvEuifzF4LivwD51sBwGMfQNOgirdMyiL2txUQ1FYSDBOSFA4VzY1SlU4TTM3TUhWQVZUTC4u&origin=QRCode");
     expect(rows[0].children[5].querySelector("a")?.getAttribute("target")).toBe("_blank");
     expect(rows[0].children[5].querySelector("a")?.getAttribute("rel")).toBe("noopener noreferrer");
+    expect(rows[0].children[6].querySelector("[data-item-progress]")?.getAttribute("data-serial-number"))
+      .toBe("SN-001");
+    expect(rows[1].children[6].querySelector("[data-item-progress]")?.getAttribute("data-serial-number"))
+      .toBe("SN-002");
   });
 
   it("does not render the external Forms action without an eligibility check", () => {
@@ -239,7 +257,9 @@ describe("Read-only SO details UI", () => {
 
   it("adds the existing Report page for each completed S/N", () => {
     const { taskDetailsUI } = createHarness();
-    expect(taskDetailsUI.renderDetails(task)).toContain('data-job-history="job-1"');
+    const taskDetails = taskDetailsUI.renderDetails(task);
+    expect(taskDetails).toContain('data-job-history="job-1"');
+    expect(taskDetails.indexOf("s-task-history-panel")).toBeLessThan(taskDetails.indexOf("s-task-details-grid"));
     const completedTask = {
       ...task,
       status: "done",
@@ -259,10 +279,114 @@ describe("Read-only SO details UI", () => {
     });
 
     expect(taskDetailsUI.renderDetails(task)).not.toContain("data-item-main-assignee");
-    expect(taskDetailsUI.renderDetails(task, "", controls))
+    expect(taskDetailsUI.renderDetails(task, controls))
       .toContain('data-item-main-assignee="item-1"');
-    expect(taskDetailsUI.renderDetails(task, "", controls))
+    expect(taskDetailsUI.renderDetails(task, controls))
       .toContain('data-item-assistant-assignee="item-1"');
+  });
+
+  it("shows a forward-only status dropdown for an assigned Technician", () => {
+    const assignedTask = {
+      ...task,
+      items: [{ ...task.items[0], assignedUserId: "current-user", status: "waiting" }],
+    };
+    const { dom, taskDetailsUI } = createHarness({
+      role: "technician",
+      permissions: { "jobs.view": true, "tasks.change_status": true },
+      records: [assignedTask],
+    });
+    dom.window.document.getElementById("taskDetailsContent")!.innerHTML =
+      taskDetailsUI.renderDetails(assignedTask);
+    const status = dom.window.document.querySelector("[data-item-status-id]") as HTMLSelectElement;
+
+    expect(status).not.toBeNull();
+    expect([...status.options].map(option => option.value)).toEqual(["waiting", "progress"]);
+    expect(status.getAttribute("aria-label")).toContain("SN-001");
+  });
+
+  it.each([
+    ["user", "current-user"],
+    ["technician", "another-user"],
+  ])("keeps status read-only for %s without row permission", (role, userId) => {
+    const { dom, taskDetailsUI } = createHarness({
+      role,
+      userId,
+      permissions: { "jobs.view": true, "tasks.change_status": true },
+    });
+    dom.window.document.getElementById("taskDetailsContent")!.innerHTML =
+      taskDetailsUI.renderDetails(task);
+
+    expect(dom.window.document.querySelector("[data-item-status-id]")).toBeNull();
+    expect(dom.window.document.querySelector(".s-task-details-table .s-job-status")?.textContent)
+      .toContain("รอดำเนินการ");
+  });
+
+  it("updates the item status through the existing API and prevents duplicate changes while saving", async () => {
+    let finishUpdate: ((result: { status: string }) => void) | undefined;
+    const statusTask = { ...task, items: [{ ...task.items[0], status: "waiting" }] };
+    const { dom, store, taskDetailsUI } = createHarness({
+      role: "head_technician",
+      permissions: { "jobs.view": true, "tasks.change_status": true },
+      records: [statusTask],
+    });
+    store.updateItemStatus.mockImplementation(() => new Promise(resolve => { finishUpdate = resolve; }));
+    dom.window.document.getElementById("taskDetailsContent")!.innerHTML =
+      taskDetailsUI.renderDetails(statusTask);
+    const select = dom.window.document.querySelector("[data-item-status-id]") as HTMLSelectElement;
+    select.value = "progress";
+    select.dispatchEvent(new dom.window.Event("change", { bubbles: true }));
+
+    expect(select.disabled).toBe(true);
+    expect(select.nextElementSibling?.textContent).toBe("กำลังบันทึก...");
+    select.dispatchEvent(new dom.window.Event("change", { bubbles: true }));
+    expect(store.updateItemStatus).toHaveBeenCalledOnce();
+    expect(store.updateItemStatus).toHaveBeenCalledWith("job-1", "item-1", "progress");
+
+    finishUpdate?.({ status: "progress" });
+    await new Promise(resolve => setTimeout(resolve, 0));
+    const updatedStatus = dom.window.document.querySelector("[data-item-status-id]") as HTMLSelectElement;
+    expect(updatedStatus.value).toBe("progress");
+  });
+
+  it("rolls back the dropdown and announces API errors", async () => {
+    const statusTask = { ...task, items: [{ ...task.items[0], status: "waiting" }] };
+    const { dom, store, taskDetailsUI } = createHarness({
+      role: "head_technician",
+      permissions: { "jobs.view": true, "tasks.change_status": true },
+      records: [statusTask],
+    });
+    store.updateItemStatus.mockRejectedValue(new Error("ไม่มีสิทธิ์เปลี่ยนสถานะรายการ"));
+    dom.window.document.getElementById("taskDetailsContent")!.innerHTML =
+      taskDetailsUI.renderDetails(statusTask);
+    const select = dom.window.document.querySelector("[data-item-status-id]") as HTMLSelectElement;
+    select.value = "progress";
+    select.dispatchEvent(new dom.window.Event("change", { bubbles: true }));
+    await new Promise(resolve => setTimeout(resolve, 0));
+
+    expect(select.value).toBe("waiting");
+    expect(select.nextElementSibling?.textContent).toBe("ไม่มีสิทธิ์เปลี่ยนสถานะรายการ");
+    expect(select.nextElementSibling?.getAttribute("role")).toBe("alert");
+  });
+
+  it("opens the existing reauthentication dialog before marking an item done", () => {
+    const inProgressTask = {
+      ...task,
+      items: [{ ...task.items[0], status: "progress", assignedUserId: "current-user" }],
+    };
+    const { dom, taskDetailsUI } = createHarness({
+      role: "technician",
+      permissions: { "jobs.view": true, "tasks.change_status": true },
+      records: [inProgressTask],
+    });
+    dom.window.document.getElementById("taskDetailsContent")!.innerHTML =
+      taskDetailsUI.renderDetails(inProgressTask);
+    const select = dom.window.document.querySelector("[data-item-status-id]") as HTMLSelectElement;
+    select.value = "done";
+    select.dispatchEvent(new dom.window.Event("change", { bubbles: true }));
+
+    expect(dom.window.document.getElementById("statusDialog")?.hidden).toBe(false);
+    expect((dom.window.document.getElementById("statusForm") as HTMLFormElement).dataset.itemId).toBe("item-1");
+    expect(select.value).toBe("progress");
   });
 
   it("lets Intern open the existing Report page without adding report mutation controls", () => {

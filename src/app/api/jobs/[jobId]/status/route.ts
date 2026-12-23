@@ -29,7 +29,7 @@ export async function GET(_request: Request, context: { params: Promise<{ jobId:
       `SELECT l.id,l.old_status AS oldStatus,l.new_status AS newStatus,
         l.created_at AS changedAt,FALSE AS reauthenticated,u.display_name AS changedBy
        FROM job_status_logs l JOIN users u ON u.id=l.changed_by
-       WHERE l.job_id=? ORDER BY l.created_at DESC,l.id DESC LIMIT 100`,
+       WHERE l.job_id=? ORDER BY l.created_at DESC,l.id DESC`,
       [jobId],
     );
     return NextResponse.json({ history });

@@ -125,7 +125,7 @@ export async function PATCH(request: Request, context: Context) {
       }
 
       await connection.commit();
-      return NextResponse.json({ ok: true });
+      return NextResponse.json({ ok: true, status: nextStatus });
     } catch (error) {
       await connection.rollback();
       throw error;

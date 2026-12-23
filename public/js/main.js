@@ -348,9 +348,6 @@ document.addEventListener('DOMContentLoaded', async function () {
     done: 'เสร็จแล้ว'
   };
 
-  // สร้างตัวเลือกสถานะตาม transition ที่ API อนุญาตเท่านั้น
-  const statusOptions = currentStatus => dashboardApi?.getStatusOptions(currentStatus) || '';
-
   // แปลงเวลาของการแจ้งเตือนให้อ่านง่ายตาม locale ไทย
   const notificationDate = value => {
     const date = new Date(value);
@@ -1165,8 +1162,20 @@ document.addEventListener('DOMContentLoaded', async function () {
       dialog.hidden = true;
       form.reset();
       errorMessage.textContent = '';
+      delete form.dataset.taskId;
+      delete form.dataset.jobId;
+      delete form.dataset.itemId;
+      delete form.dataset.oldStatus;
+      delete form.dataset.newStatus;
       const reauthFields = document.getElementById('statusReauthFields');
-      if (reauthFields) reauthFields.hidden = true;
+      if (reauthFields) {
+        reauthFields.hidden = true;
+        reauthFields.querySelectorAll('input').forEach(input => {
+          input.required = false;
+          input.disabled = true;
+          input.value = '';
+        });
+      }
       showTasks();
     };
 
@@ -1175,16 +1184,33 @@ document.addEventListener('DOMContentLoaded', async function () {
       event.preventDefault();
       errorMessage.textContent = '';
       const submitButton = form.querySelector('button[type="submit"]');
+      const idleButtonText = submitButton.textContent;
       submitButton.disabled = true;
+      submitButton.textContent = 'กำลังบันทึก...';
 
       try {
-        // เก็บชื่อผู้ใช้/รหัสผ่านเฉพาะกรณีเปลี่ยนเป็น "เสร็จแล้ว"
         const credentials = form.dataset.newStatus === 'done'
           ? {
             username: document.getElementById('statusUsername')?.value || '',
             password: document.getElementById('statusPassword')?.value || ''
           }
           : {};
+        if (form.dataset.itemId) {
+          const result = await TaskStore.updateItemStatus(
+            form.dataset.jobId,
+            form.dataset.itemId,
+            form.dataset.newStatus,
+            credentials,
+          );
+          if (result?.status !== form.dataset.newStatus) {
+            throw new Error('เซิร์ฟเวอร์ยืนยันสถานะล่าสุดไม่ถูกต้อง');
+          }
+          const task = tasksCache.find(item => String(item.id) === String(form.dataset.jobId));
+          const changedItem = task?.items?.find(item => String(item.id) === String(form.dataset.itemId));
+          if (changedItem) changedItem.status = result.status;
+          closeDialog();
+          return;
+        }
         await TaskStore.updateStatus(
           form.dataset.taskId,
           form.dataset.newStatus,
@@ -1195,6 +1221,7 @@ document.addEventListener('DOMContentLoaded', async function () {
         errorMessage.textContent = error.message || 'เปลี่ยนสถานะไม่สำเร็จ กรุณาลองใหม่อีกครั้ง';
       } finally {
         submitButton.disabled = false;
+        submitButton.textContent = idleButtonText;
       }
     });
   };
@@ -1518,48 +1545,7 @@ document.addEventListener('DOMContentLoaded', async function () {
     if (!window.TaskDetailsUI) throw new Error('ไม่สามารถโหลด UI รายละเอียด SO ได้');
     window.TaskDetailsUI.setup({
       getTask: id => tasksCache.find(task => String(task.id) === String(id)),
-      renderActions: task => {
-        const actions = [];
-
-        if (TaskStore.hasPermission('tasks.assign')) {
-          const technicians = techniciansCache || [];
-          const assistants = assistantsCache || [];
-          const technicianMatches = technicians.filter(user => user.name === task.technician);
-          const currentTechnician = technicians.find(user => user.id === task.technicianId)
-            || (!task.technicianId && technicianMatches.length === 1 ? technicianMatches[0] : null);
-          const assistantMatches = assistants.filter(user => user.name === task.installationAssistant);
-          const currentAssistant = assistantMatches.length === 1 ? assistantMatches[0] : null;
-          const technicianValue = currentTechnician?.id || (task.technician ? 'legacy' : '');
-          const assistantValue = currentAssistant?.id || (task.installationAssistant ? 'legacy' : '');
-          actions.push(`
-            <label class="s-detail-assignment">ช่างผู้รับผิดชอบหลัก
-              <select class="technician-select" data-technician-id="${escapeText(task.id)}" data-previous-value="${escapeText(technicianValue)}" aria-label="เลือกช่างที่รับผิดชอบสำหรับ SO ${escapeText(task.taskId || task.id)}">
-                <option value="" disabled ${!technicianValue ? 'selected' : ''}>รอมอบหมายช่างผู้รับผิดชอบหลัก</option>
-                ${task.technician && !currentTechnician ? `<option value="legacy" selected>${escapeText(task.technician)} (เดิม)</option>` : ''}
-                ${technicians.map(user => `<option value="${escapeText(user.id)}" ${user.id === currentTechnician?.id ? 'selected' : ''}>${escapeText(user.name)}${user.role === 'head_technician' ? ' (หัวหน้าช่าง)' : ' (ช่างเทคนิค)'}</option>`).join('')}
-              </select>
-            </label>
-            <label class="s-detail-assignment">ช่างช่วยเหลือ
-              <select class="technician-select" data-assistant-id="${escapeText(task.id)}" data-previous-value="${escapeText(assistantValue)}" aria-label="เลือกช่างช่วยเหลือสำหรับ SO ${escapeText(task.taskId || task.id)}">
-                <option value="" ${!assistantValue ? 'selected' : ''}>ไม่มีช่างช่วยเหลือ</option>
-                ${task.installationAssistant && !currentAssistant ? `<option value="legacy" selected>${escapeText(task.installationAssistant)} (เดิม)</option>` : ''}
-                ${assistants.map(user => `<option value="${escapeText(user.id)}" ${user.id === currentAssistant?.id ? 'selected' : ''}>${escapeText(user.name)}${user.role === 'head_technician' ? ' (หัวหน้าช่าง)' : user.role === 'intern' ? ' (Intern)' : ' (ช่างเทคนิค)'}</option>`).join('')}
-              </select>
-            </label>
-          `);
-        }
-        const transitions = statusOptions(task.status);
-        if (TaskStore.hasPermission('tasks.change_job_status') && transitions) {
-          actions.push(`
-            <label class="s-detail-assignment">เปลี่ยนสถานะ
-              <select class="status ${escapeText(task.status || 'waiting')}" data-status-id="${escapeText(task.id)}" aria-label="เปลี่ยนสถานะ SO ${escapeText(task.taskId || task.id)}">
-                ${transitions}
-              </select>
-            </label>
-          `);
-        }
-        return actions.join('');
-      },
+      onItemStatusUpdated: showTasks,
       renderItemActions: (task, item) => {
         if (!TaskStore.hasPermission('tasks.assign')) return '';
         const technicians = techniciansCache || [];
@@ -1606,34 +1592,9 @@ document.addEventListener('DOMContentLoaded', async function () {
       }
     });
     content.addEventListener('change', async event => {
-      const select = event.target.closest('[data-technician-id], [data-assistant-id], [data-item-main-assignee], [data-item-assistant-assignee], [data-status-id]');
+      const select = event.target.closest('[data-item-main-assignee], [data-item-assistant-assignee]');
       if (!select) return;
 
-      if (select.hasAttribute('data-status-id')) {
-        const task = tasksCache.find(item => String(item.id) === String(select.dataset.statusId));
-        const statusDialog = document.getElementById('statusDialog');
-        const form = document.getElementById('statusForm');
-        if (!statusDialog || !form) throw new Error('ไม่พบแบบฟอร์มยืนยันการเปลี่ยนสถานะ');
-        const reauthFields = document.getElementById('statusReauthFields');
-        if (reauthFields) {
-          const needsReauth = select.value === 'done';
-          reauthFields.hidden = !needsReauth;
-          if (needsReauth) {
-            document.getElementById('statusUsername')?.focus();
-          } else {
-            document.getElementById('statusUsername').value = '';
-            document.getElementById('statusPassword').value = '';
-          }
-        }
-        statusDialog.hidden = false;
-        form.querySelector('[type="submit"]')?.focus();
-        form.dataset.taskId = select.dataset.statusId;
-        form.dataset.newStatus = select.value;
-        form.dataset.oldStatus = task?.status || 'waiting';
-        return;
-      }
-
-      const previousValue = select.dataset.previousValue;
       const selectedId = select.value === 'legacy' ? '' : select.value;
       if (select.hasAttribute('data-item-main-assignee') || select.hasAttribute('data-item-assistant-assignee')) {
         const task = tasksCache.find(item => String(item.id) === String(select.dataset.jobId));
@@ -1678,25 +1639,6 @@ document.addEventListener('DOMContentLoaded', async function () {
           });
         }
         return;
-      }
-      const isTechnician = select.hasAttribute('data-technician-id');
-      select.disabled = true;
-      try {
-        if (isTechnician) {
-          await TaskStore.assignTechnician(select.dataset.technicianId, selectedId);
-          techniciansCache = null;
-        } else {
-          await TaskStore.assignAssistant(select.dataset.assistantId, selectedId);
-        }
-        await showTasks();
-        await loadNotifications();
-      } catch (error) {
-        select.value = previousValue;
-        select.disabled = false;
-        await AppDialogs.alert(error.message || 'บันทึกการมอบหมายไม่สำเร็จ', {
-          title: 'บันทึกการมอบหมายไม่สำเร็จ',
-          tone: 'danger'
-        });
       }
     });
   };

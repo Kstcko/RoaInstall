@@ -76,10 +76,18 @@ describe("PATCH /api/jobs/[jobId]/status assignment authorization", () => {
   });
 
   it("allows a technician to read status history for any visible job", async () => {
+    const history = Array.from({ length: 101 }, (_, index) => ({
+      id: `log-${index + 1}`,
+      oldStatus: "waiting",
+      newStatus: "progress",
+      changedAt: "2026-01-01 10:00:00",
+      reauthenticated: false,
+      changedBy: "Test User",
+    }));
     mocks.getCurrentUser.mockResolvedValue({ id: actorId, role: "technician" });
     mocks.execute.mockImplementation(async (query: string) => {
       if (query.includes("SELECT j.id FROM install_jobs j")) return [[{ id: jobId }], []];
-      if (query.includes("SELECT l.id,l.old_status")) return [[], []];
+      if (query.includes("SELECT l.id,l.old_status")) return [history, []];
       return [[], []];
     });
     const { GET } = await import("@/app/api/jobs/[jobId]/status/route");
@@ -89,10 +97,14 @@ describe("PATCH /api/jobs/[jobId]/status assignment authorization", () => {
     });
 
     expect(response.status).toBe(200);
+    expect((await response.json()).history).toHaveLength(101);
     expect(mocks.execute).toHaveBeenCalledWith(
       expect.stringContaining("WHERE j.id=? AND j.deleted_at IS NULL LIMIT 1"),
       [jobId],
     );
+    const historyQuery = mocks.execute.mock.calls.find(([query]) =>
+      typeof query === "string" && query.includes("SELECT l.id,l.old_status"));
+    expect(historyQuery?.[0]).not.toMatch(/\bLIMIT\s+100\b/i);
     expect(mocks.execute.mock.calls[0][0]).not.toContain("scoped_assignment");
   });
 

@@ -4,6 +4,11 @@ const TaskDetailsUI = (() => {
     progress: 'กำลังดำเนินการ',
     done: 'เสร็จแล้ว'
   };
+  const itemStatusTransitions = {
+    waiting: ['waiting', 'progress'],
+    progress: ['progress', 'done'],
+    done: ['done']
+  };
   const reportFormUrl = 'https://forms.office.com/Pages/ResponsePage.aspx?id=2uUTEl7hvEuifzF4LivwD51sBwGMfQNOgirdMyiL2txUQ1FYSDBOSFA4VzY1SlU4TTM3TUhWQVZUTC4u&origin=QRCode';
 
   const escapeText = value => String(value ?? '').replace(/[&<>'"]/g, character => ({
@@ -24,6 +29,15 @@ const TaskDetailsUI = (() => {
     const assignmentControls = typeof renderItemActions === 'function'
       ? renderItemActions(task, item)
       : null;
+    const canEditStatus = typeof TaskStore.canManageItem === 'function'
+      && TaskStore.canManageItem(item, 'tasks.change_status', AppAuth.getCurrentUser());
+    const itemStatusOptions = itemStatusTransitions[item.status] || [];
+    const itemStatusControl = canEditStatus
+      ? `<select class="s-task-details-status-select" data-item-status-id="${escapeText(item.id)}" data-job-id="${escapeText(task.id)}" data-current-status="${escapeText(item.status || '')}" aria-label="เปลี่ยนสถานะ ${escapeText(serial)}" aria-describedby="item-status-feedback-${escapeText(item.id)}" ${itemStatusOptions.length === 1 ? 'disabled' : ''}>
+          ${itemStatusOptions.map(value => `<option value="${value}"${item.status === value ? ' selected' : ''}>${escapeText(statusNames[value])}</option>`).join('')}
+        </select>
+        <span id="item-status-feedback-${escapeText(item.id)}" class="s-task-details-status-feedback" role="status" aria-live="polite"></span>`
+      : `<span class="s-job-status status-${escapeText(item.status || 'waiting')}">${escapeText(status)}</span>`;
     const progressAction = canViewProgress
       ? `<button class="s-progress-view" type="button" data-item-progress="${escapeText(item.id)}" data-job-id="${escapeText(task.id)}" data-serial-number="${escapeText(serial)}" data-item-status="${escapeText(item.status || '')}" data-item-assigned-user-id="${escapeText(item.assignedUserId || '')}" data-item-assistant-user-id="${escapeText(item.assistantUserId || '')}" aria-label="ดู Progress ของ ${escapeText(serial)}">ดู Progress</button>`
       : '';
@@ -43,22 +57,30 @@ const TaskDetailsUI = (() => {
             <strong>${escapeText(serial)}</strong>
             ${item.itemName ? `<span>${escapeText(item.itemName)}</span>` : ''}
             ${item.department ? `<small>${escapeText(item.department)}</small>` : ''}
-            <div class="s-task-details-item-actions">${progressAction}${inAppReportAction}</div>
+            <div class="s-task-details-item-actions">${inAppReportAction}</div>
           </div>
         </td>
         <td>${assignmentControls?.main || `<span class="s-task-details-assignee">${escapeText(mainAssignee)}</span>`}</td>
         <td>${assignmentControls?.assistant || `<span class="s-task-details-assignee">${escapeText(assistantAssignee)}</span>`}</td>
-        <td><span class="s-job-status status-${escapeText(item.status || 'waiting')}">${escapeText(status)}</span></td>
+        <td>${itemStatusControl}</td>
         <td class="s-task-details-report-cell">${reportFormAction}</td>
+        <td class="s-task-details-progress-cell">${progressAction}</td>
       </tr>
     `;
   };
 
-  const renderDetails = (task, additionalActions = '', renderItemActions, canOpenReportForm = () => false) => {
+  const renderDetails = (task, renderItemActions, canOpenReportForm = () => false) => {
     const canEdit = TaskStore.hasPermission('tasks.edit');
     const canViewProgress = TaskStore.hasPermission('progress.view');
     const items = Array.isArray(task.items) ? task.items : [];
     return `
+      <section class="s-task-history-panel" aria-label="ประวัติสถานะ SO">
+        <div>
+          <h3>ประวัติสถานะ</h3>
+          <p>ตรวจสอบการเปลี่ยนแปลงสถานะของ SO นี้</p>
+        </div>
+        <button class="s-history-button" type="button" data-job-history="${escapeText(task.id)}">ดูประวัติสถานะ</button>
+      </section>
       <dl class="s-task-details-grid">
         <div><dt>เลขที่ SO</dt><dd>${escapeText(task.taskId || task.id)}</dd></div>
         <div><dt>ชื่อลูกค้า</dt><dd>${escapeText(task.customerName || '-')}</dd></div>
@@ -85,25 +107,22 @@ const TaskDetailsUI = (() => {
                 <th scope="col">ช่างช่วยเหลือ (Assistant)</th>
                 <th scope="col">สถานะ</th>
                 <th scope="col">Report</th>
+                <th scope="col">Progress</th>
               </tr>
             </thead>
             <tbody>
               ${items.length
                 ? items.map(item => renderItem(task, item, canViewProgress, renderItemActions, canOpenReportForm)).join('')
-                : '<tr><td class="s-task-details-empty" colspan="6">ยังไม่มีรายการ S/N</td></tr>'}
+                : '<tr><td class="s-task-details-empty" colspan="7">ยังไม่มีรายการ S/N</td></tr>'}
             </tbody>
           </table>
         </div>
       </section>
-      <div class="s-status-actions">
-        <button class="s-history-button" type="button" data-job-history="${escapeText(task.id)}">ประวัติสถานะ</button>
-        ${canEdit ? `<a class="btn btn-primary" href="/install/new?edit=${encodeURIComponent(task.id)}">แก้ไข SO</a>` : ''}
-        ${additionalActions}
-      </div>
+      ${canEdit ? `<div class="s-status-actions"><a class="btn btn-primary" href="/install/new?edit=${encodeURIComponent(task.id)}">แก้ไข SO</a></div>` : ''}
     `;
   };
 
-  const setup = ({ getTask, renderActions, renderItemActions, canOpenReportForm } = {}) => {
+  const setup = ({ getTask, renderItemActions, canOpenReportForm, onItemStatusUpdated } = {}) => {
     const dialog = document.getElementById('taskDetailsDialog');
     const title = document.getElementById('taskDetailsTitle');
     const message = document.getElementById('taskDetailsMessage');
@@ -126,7 +145,6 @@ const TaskDetailsUI = (() => {
       message.textContent = '';
       content.innerHTML = renderDetails(
         task,
-        typeof renderActions === 'function' ? renderActions(task) : '',
         renderItemActions,
         typeof canOpenReportForm === 'function' ? canOpenReportForm : () => false,
       );
@@ -139,6 +157,76 @@ const TaskDetailsUI = (() => {
     };
 
     closeButton.addEventListener('click', closeDialog);
+    content.addEventListener('change', async event => {
+      const select = event.target.closest('[data-item-status-id]');
+      if (!select || select.disabled || select.dataset.saving === 'true') return;
+
+      const task = getTask(select.dataset.jobId);
+      const item = task?.items?.find(record => String(record.id) === String(select.dataset.itemStatusId));
+      const previousStatus = select.dataset.currentStatus;
+      const status = select.value;
+      if (!task || !item || !previousStatus || status === previousStatus) return;
+
+      if (status === 'done') {
+        select.value = previousStatus;
+        const statusDialog = document.getElementById('statusDialog');
+        const statusForm = document.getElementById('statusForm');
+        if (!statusDialog || !statusForm) {
+          const feedback = select.nextElementSibling;
+          if (feedback) {
+            feedback.textContent = 'ไม่พบแบบฟอร์มยืนยันการเปลี่ยนสถานะ';
+            feedback.setAttribute('role', 'alert');
+          }
+          return;
+        }
+        statusForm.dataset.jobId = task.id;
+        statusForm.dataset.itemId = item.id;
+        statusForm.dataset.oldStatus = previousStatus;
+        statusForm.dataset.newStatus = status;
+        const reauthFields = document.getElementById('statusReauthFields');
+        if (reauthFields) {
+          reauthFields.hidden = false;
+          reauthFields.querySelectorAll('input').forEach(input => {
+            input.required = true;
+            input.disabled = false;
+          });
+        }
+        statusDialog.hidden = false;
+        document.getElementById('statusUsername')?.focus();
+        return;
+      }
+
+      const feedback = select.nextElementSibling;
+      select.dataset.saving = 'true';
+      select.disabled = true;
+      select.setAttribute('aria-busy', 'true');
+      if (feedback) {
+        feedback.textContent = 'กำลังบันทึก...';
+        feedback.setAttribute('role', 'status');
+      }
+      try {
+        const result = await TaskStore.updateItemStatus(task.id, item.id, status);
+        if (result?.status !== status) throw new Error('เซิร์ฟเวอร์ยืนยันสถานะล่าสุดไม่ถูกต้อง');
+        item.status = result.status;
+        select.dataset.currentStatus = result.status;
+      } catch (error) {
+        select.value = previousStatus;
+        if (feedback) {
+          feedback.textContent = error?.message || 'เปลี่ยนสถานะไม่สำเร็จ กรุณาลองใหม่';
+          feedback.setAttribute('role', 'alert');
+        }
+        return;
+      } finally {
+        select.dataset.saving = 'false';
+        select.removeAttribute('aria-busy');
+        if (select.isConnected) select.disabled = itemStatusTransitions[item.status]?.length === 1;
+      }
+      if (typeof onItemStatusUpdated === 'function') {
+        await onItemStatusUpdated();
+      } else {
+        renderActiveTask();
+      }
+    });
     dialog.addEventListener('click', event => {
       if (event.target === dialog) closeDialog();
     });

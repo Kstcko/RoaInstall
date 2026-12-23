@@ -1215,6 +1215,43 @@
   overflow-wrap: anywhere;
 }
 
+.s-page .s-task-history-panel {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+  margin-bottom: 1rem;
+  padding: .85rem 1rem;
+  border: 1px solid #d5deea;
+  border-left: 4px solid #172b45;
+  border-radius: 9px;
+  background: #f8fafc;
+}
+
+.s-page .s-task-history-panel h3 {
+  margin: 0;
+  color: #172b45;
+  font-size: .9rem;
+  font-weight: 700;
+}
+
+.s-page .s-task-history-panel p {
+  margin: .2rem 0 0;
+  color: #475467;
+  font-size: .78rem;
+}
+
+.s-page .s-task-history-panel .s-history-button {
+  min-height: 44px;
+  margin: 0;
+  padding: .45rem .75rem;
+  border-color: #b8c5d6;
+  color: #172b45;
+  font-size: .78rem;
+  font-weight: 650;
+  white-space: nowrap;
+}
+
 .s-page .s-task-details-description p {
   margin: 0;
   white-space: pre-wrap;
@@ -1236,7 +1273,7 @@
 
 .s-page .s-task-details-table {
   width: 100%;
-  min-width: 980px;
+  min-width: 1080px;
   border-collapse: collapse;
 }
 
@@ -1307,6 +1344,50 @@
 
 .s-page .s-task-details-report-link {
   min-height: 44px;
+}
+
+.s-page .s-task-details-status-select {
+  min-width: 145px;
+  min-height: 44px;
+  padding: .45rem .55rem;
+  border: 1px solid #b8c5d6;
+  border-radius: 7px;
+  color: #172b45;
+  background: #fff;
+  font: inherit;
+}
+
+.s-page .s-task-details-status-select:disabled {
+  color: #475467;
+  background: #f2f4f7;
+  opacity: 1;
+}
+
+.s-page .s-task-details-status-select:focus-visible,
+.s-page .s-task-history-panel .s-history-button:focus-visible {
+  outline: 2px solid #528bff;
+  outline-offset: 2px;
+}
+
+.s-page .s-task-details-status-feedback {
+  display: block;
+  min-height: 1em;
+  margin-top: .2rem;
+  color: #475467;
+  font-size: .7rem;
+}
+
+.s-page .s-task-details-status-feedback[role="alert"] {
+  color: #b42318;
+}
+
+.s-page .s-task-details-progress-cell {
+  text-align: center !important;
+  white-space: nowrap;
+}
+
+.s-page .s-task-details-progress-cell .s-progress-view {
+  min-width: 96px;
 }
 
 .s-page .s-task-details-assignment-select {
@@ -1396,6 +1477,15 @@
 @media (max-width: 640px) {
   .s-page .s-dashboard-intro {
     padding: 1rem;
+  }
+
+  .s-page .s-task-history-panel {
+    align-items: flex-start;
+    flex-direction: column;
+  }
+
+  .s-page .s-task-history-panel .s-history-button {
+    width: 100%;
   }
 
   .s-page .s-stats {

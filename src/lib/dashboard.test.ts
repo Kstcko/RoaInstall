@@ -514,7 +514,6 @@ describe("job filtering and permissions", () => {
   it("provides only the next valid SO status transition", () => {
     const dashboard = createDashboard();
 
-    expect(mainSource).toContain("dashboardApi?.getStatusOptions(currentStatus)");
     expect(mainSource).not.toContain("statusOrder");
     expect(dashboard.getStatusOptions("waiting"))
       .toBe('<option value="progress" selected>กำลังดำเนินการ</option>');
