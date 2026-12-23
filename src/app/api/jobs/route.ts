@@ -16,11 +16,9 @@ import {
   lockAssignmentUsersInOrder,
   saveItemAssignment,
 } from "@/lib/item-assignments";
+import { hasInstallJobCustomerNameColumn } from "@/lib/install-jobs-schema";
 
 const PAGE_SIZE = 50;
-const SO_SEQUENCE_ID = "70000000-0000-4000-8000-000000000070";
-const SO_PREFIX = "SO70-";
-const SO_SEQUENCE_YEAR = 0;
 const MAX_UNSIGNED_INT = 4_294_967_295;
 const MAX_JOB_CREATION_RETRIES = 2;
 const statuses = ["waiting", "progress", "done"] as const;
@@ -47,29 +45,83 @@ function isDeadlockError(error: unknown) {
   return candidate.code === "ER_LOCK_DEADLOCK" || Number(candidate.errno) === 1213;
 }
 
-async function allocateJobNumber(connection: PoolConnection): Promise<string> {
-  const [existingSequences] = await connection.execute(
-    `SELECT id
+type SequenceScope = { year: number; prefix: string; id: string };
+type SequenceExecutor = Pick<PoolConnection, "execute">;
+
+function getCurrentSoSequence(now = new Date()): SequenceScope {
+  const gregorianYear = Number(new Intl.DateTimeFormat("en-US", {
+    timeZone: "Asia/Bangkok",
+    year: "numeric",
+  }).format(now));
+  const buddhistYear = gregorianYear + 543;
+  const suffix = String(buddhistYear).slice(-2);
+  return {
+    year: gregorianYear,
+    prefix: `SO${suffix}-`,
+    id: `70000000-0000-4000-8000-${String(gregorianYear).padStart(12, "0")}`,
+  };
+}
+
+async function getSequenceState(executor: SequenceExecutor, scope: SequenceScope) {
+  const [existingSequences] = await executor.execute(
+    `SELECT id,sequence_year AS sequenceYear,prefix,last_number AS lastNumber
      FROM job_sequences
      WHERE sequence_year=? AND prefix=?
      ORDER BY id
      LIMIT 2`,
-    [SO_SEQUENCE_YEAR, SO_PREFIX],
+    [scope.year, scope.prefix],
   );
   const rows = existingSequences as {
     id: string;
+    sequenceYear: number;
+    prefix: string;
+    lastNumber: number | string;
   }[];
   if (rows.length > 1) throw new Error("SO_SEQUENCE_DUPLICATE_ROWS");
 
-  let sequenceId = rows[0]?.id;
-  if (!sequenceId) {
-    // The stable primary key serializes concurrent attempts to create the first row.
+  return rows[0] || null;
+}
+
+async function getHighestSavedSequenceNumber(
+  executor: SequenceExecutor,
+  prefix: string,
+  lockRows = false,
+): Promise<number> {
+  const [savedNumbers] = await executor.execute(
+    `SELECT job_number AS jobNumber FROM install_jobs WHERE job_number LIKE ?${lockRows ? " FOR UPDATE" : ""}`,
+    [`${prefix}%`],
+  );
+  const pattern = new RegExp(`^${prefix}(\\d{3,})$`);
+  let highest = 0;
+  for (const row of savedNumbers as { jobNumber: string }[]) {
+    if (typeof row.jobNumber !== "string") continue;
+    const match = pattern.exec(row.jobNumber);
+    if (!match) continue;
+    const value = Number(match[1]);
+    if (!Number.isSafeInteger(value)) throw new Error("SO_SEQUENCE_EXHAUSTED");
+    highest = Math.max(highest, value);
+  }
+  return highest;
+}
+
+async function getNextJobNumber(executor: SequenceExecutor, scope = getCurrentSoSequence()): Promise<string> {
+  const highestSavedNumber = await getHighestSavedSequenceNumber(executor, scope.prefix);
+  const nextNumber = highestSavedNumber + 1;
+  if (!Number.isSafeInteger(nextNumber) || nextNumber < 1 || nextNumber > MAX_UNSIGNED_INT) {
+    throw new Error("SO_SEQUENCE_EXHAUSTED");
+  }
+  return `${scope.prefix}${String(nextNumber).padStart(3, "0")}`;
+}
+
+async function lockSoSequence(connection: PoolConnection, scope = getCurrentSoSequence()) {
+  const existingSequence = await getSequenceState(connection, scope);
+  const sequenceId = existingSequence?.id || scope.id;
+  if (!existingSequence) {
     await connection.execute(
       `INSERT IGNORE INTO job_sequences (id,sequence_year,prefix,last_number)
        VALUES (?,?,?,0)`,
-      [SO_SEQUENCE_ID, SO_SEQUENCE_YEAR, SO_PREFIX],
+      [sequenceId, scope.year, scope.prefix],
     );
-    sequenceId = SO_SEQUENCE_ID;
   }
 
   const [sequenceRows] = await connection.execute(
@@ -83,20 +135,25 @@ async function allocateJobNumber(connection: PoolConnection): Promise<string> {
     prefix: string;
     lastNumber: number | string;
   }[])[0];
-  if (!sequence || Number(sequence.sequenceYear) !== SO_SEQUENCE_YEAR || sequence.prefix !== SO_PREFIX) {
+  if (!sequence || Number(sequence.sequenceYear) !== scope.year || sequence.prefix !== scope.prefix) {
     throw new Error("SO_SEQUENCE_ROW_INVALID");
   }
+  return sequence;
+}
 
-  let nextNumber = Number(sequence.lastNumber) + 1;
+async function allocateJobNumber(connection: PoolConnection, scope = getCurrentSoSequence()): Promise<string> {
+  const sequence = await lockSoSequence(connection, scope);
+  const highestSavedNumber = await getHighestSavedSequenceNumber(connection, scope.prefix, true);
+  let nextNumber = highestSavedNumber + 1;
   if (!Number.isSafeInteger(nextNumber) || nextNumber < 1 || nextNumber > MAX_UNSIGNED_INT) {
     throw new Error("SO_SEQUENCE_EXHAUSTED");
   }
 
   let jobNumber = "";
   while (true) {
-    jobNumber = `${SO_PREFIX}${String(nextNumber).padStart(3, "0")}`;
+    jobNumber = `${scope.prefix}${String(nextNumber).padStart(3, "0")}`;
     const [existingJobs] = await connection.execute(
-      "SELECT id FROM install_jobs WHERE job_number=? LIMIT 1",
+      "SELECT id FROM install_jobs WHERE job_number=? LIMIT 1 FOR UPDATE",
       [jobNumber],
     );
     if (!(existingJobs as { id: string }[]).length) break;
@@ -115,9 +172,14 @@ export async function GET(request: Request) {
   try {
     const user = await getCurrentUser();
     if (!user) return NextResponse.json({ error: "กรุณาเข้าสู่ระบบ" }, { status: 401 });
-    await requirePermission(user.id, "jobs.view");
-
     const url = new URL(request.url);
+    if (url.searchParams.get("nextNumber") === "1") {
+      await requirePermission(user.id, "jobs.create");
+      const jobNumber = await getNextJobNumber(getDatabase());
+      return NextResponse.json({ jobNumber });
+    }
+
+    await requirePermission(user.id, "jobs.view");
     const query = (url.searchParams.get("q") || "").trim().slice(0, 120);
     const requestedStatus = url.searchParams.get("status");
     const status = statuses.find((item) => item === requestedStatus);
@@ -156,8 +218,11 @@ export async function GET(request: Request) {
     const totalPages = Math.max(1, Math.ceil(total / PAGE_SIZE));
     const page = Math.min(requestedPage, totalPages);
     const offset = (page - 1) * PAGE_SIZE;
+    const hasCustomerName = await hasInstallJobCustomerNameColumn();
+    const customerNameColumn = hasCustomerName ? "j.customer_name AS customerName" : "NULL AS customerName";
     const [jobs] = await db.execute(
       `SELECT j.id,j.created_by AS createdById,j.job_number AS jobNumber,j.job_name AS jobName,
+        ${customerNameColumn},
         j.supervisor_id AS supervisorId,j.installation_assistant_name AS assistant,
         s.display_name AS supervisor,
         c.display_name AS creator,
@@ -258,14 +323,24 @@ export async function POST(request: Request) {
     }
 
     const jobName = typeof body.jobName === "string" ? body.jobName.trim() : null;
+    const requestedJobNumber = body.jobNumber === undefined || body.jobNumber === null
+      ? null
+      : typeof body.jobNumber === "string" ? body.jobNumber.trim() : "";
+    const customerName = body.customerName === undefined || body.customerName === null
+      ? null
+      : typeof body.customerName === "string" ? body.customerName.trim() || null : "";
     const assistantId = typeof body.assistantId === "string" && body.assistantId
       ? body.assistantId.toLowerCase()
       : null;
     const createdDate = typeof body.createdDate === "string" ? body.createdDate : "";
-    const deliveryDate = typeof body.deliveryDate === "string" ? body.deliveryDate : "";
+    const requestedDeliveryDate = typeof body.deliveryDate === "string" ? body.deliveryDate : "";
+    const deliveryDate = requestedDeliveryDate || createdDate;
     const idPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
     if (
       (jobName !== null && jobName.length > 255) ||
+      (requestedJobNumber !== null && (!requestedJobNumber || requestedJobNumber.length > 100)) ||
+      (customerName !== null && customerName.length > 255) ||
+      (typeof customerName === "string" && !customerName) ||
       (assistantId && !idPattern.test(assistantId)) ||
       !isIsoDate(createdDate) || !isIsoDate(deliveryDate) || deliveryDate < createdDate
     ) {
@@ -301,6 +376,14 @@ export async function POST(request: Request) {
     }
     const serials = validItems.map((item) => item.serialNumber?.toLowerCase()).filter((value): value is string => Boolean(value));
     if (new Set(serials).size !== serials.length) return NextResponse.json({ error: "Serial Number ซ้ำกันในงานเดียวกัน" }, { status: 400 });
+
+    const hasCustomerName = await hasInstallJobCustomerNameColumn();
+    if (customerName && !hasCustomerName) {
+      return NextResponse.json(
+        { error: "ยังไม่สามารถบันทึกชื่อลูกค้าได้ เนื่องจาก Schema ฐานข้อมูลยังไม่พร้อม" },
+        { status: 503 },
+      );
+    }
 
     const db = getDatabase();
     const id = randomUUID();
@@ -364,13 +447,37 @@ export async function POST(request: Request) {
           return NextResponse.json({ error: "พบผู้รับผิดชอบอุปกรณ์ที่ไม่มีสิทธิ์หรือปิดใช้งานแล้ว" }, { status: 400 });
         }
 
-        const jobNumber = await allocateJobNumber(connection);
+        const sequenceScope = getCurrentSoSequence();
+        let jobNumber: string;
+        if (requestedJobNumber) {
+          await lockSoSequence(connection, sequenceScope);
+          const [existingJobs] = await connection.execute(
+            "SELECT id FROM install_jobs WHERE job_number=? LIMIT 1 FOR UPDATE",
+            [requestedJobNumber],
+          );
+          if ((existingJobs as { id: string }[]).length) {
+            await connection.rollback();
+            transactionStarted = false;
+            return NextResponse.json({ error: "เลข SO ซ้ำกับข้อมูลเดิม" }, { status: 409 });
+          }
+          jobNumber = requestedJobNumber;
+        } else {
+          jobNumber = await allocateJobNumber(connection, sequenceScope);
+        }
         duplicateEntity = "SO";
-        await connection.execute(
-          `INSERT INTO install_jobs (id,job_number,job_name,supervisor_id,installation_assistant_name,job_created_date,delivery_date,status,created_by,updated_by)
-           VALUES (?,?,?,?,?,?,?,'waiting',?,?)`,
-          [id, jobNumber, jobName, supervisorId, assistantName, createdDate, deliveryDate, user.id, user.id],
-        );
+        if (hasCustomerName) {
+          await connection.execute(
+            `INSERT INTO install_jobs (id,job_number,job_name,customer_name,supervisor_id,installation_assistant_name,job_created_date,delivery_date,status,created_by,updated_by)
+             VALUES (?,?,?,?,?,?,?,?,'waiting',?,?)`,
+            [id, jobNumber, jobName, customerName, supervisorId, assistantName, createdDate, deliveryDate, user.id, user.id],
+          );
+        } else {
+          await connection.execute(
+            `INSERT INTO install_jobs (id,job_number,job_name,supervisor_id,installation_assistant_name,job_created_date,delivery_date,status,created_by,updated_by)
+             VALUES (?,?,?,?,?,?,?,'waiting',?,?)`,
+            [id, jobNumber, jobName, supervisorId, assistantName, createdDate, deliveryDate, user.id, user.id],
+          );
+        }
         duplicateEntity = null;
         for (const item of validItems) {
           const itemId = randomUUID();

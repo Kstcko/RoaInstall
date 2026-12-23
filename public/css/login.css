@@ -43,7 +43,22 @@
 .a-error { display: none; margin: 0; padding: .7rem; border-radius: 8px; color: #b42318; background: #fef3f2; font-size: .8rem; text-align: center; }
 .a-error.show { display: block; }
 .a-success { margin: 1rem 0 0; padding: .7rem; border-radius: 8px; color: #067647; background: #ecfdf3; font-size: .8rem; text-align: center; }
-.a-field input[type="email"], .a-field input[type="password"] { width: 100%; padding: .75rem .9rem; color: var(--n-navy); background: #fff; border: 1px solid var(--n-border); border-radius: var(--n-radius-sm); outline: none; transition: border-color .2s ease, box-shadow .2s ease; }
+.a-field input[type="text"], .a-field input[type="email"], .a-field input[type="password"] {
+	width: 100%;
+	min-height: 48px;
+	box-sizing: border-box;
+	padding: .75rem .9rem;
+	color: var(--n-navy);
+	background: #fff;
+	border: 1px solid #d0d5dd;
+	border-radius: 12px;
+	font: inherit;
+	font-size: .95rem;
+	line-height: 1.5;
+	outline: none;
+	transition: border-color .2s ease, box-shadow .2s ease;
+}
+.a-field input::placeholder { color: var(--n-slate-light); font: inherit; font-size: .95rem; opacity: 1; }
 .a-field input:focus { border-color: var(--n-primary); box-shadow: 0 0 0 3px rgba(21, 94, 239, .12); }
 .a-remember { display: flex; align-items: center; gap: .5rem; font-weight: 500; }
 .a-remember input { accent-color: var(--n-primary); }

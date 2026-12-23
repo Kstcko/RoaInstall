@@ -323,7 +323,7 @@ describe("resolvePermissions", () => {
     expect(isPermissionAllowedForRole("intern", "trash.view")).toBe(false);
   });
 
-  it("keeps Main and Assistant role allowlists distinct", () => {
+  it("applies the distinct Main and Assistant role allowlists", () => {
     expect(ASSIGNABLE_ROLE_CODES).toEqual(["head_technician", "technician"]);
     expect(ASSIGNABLE_ASSISTANT_ROLE_CODES).toEqual(["head_technician", "technician", "intern"]);
     expect(isAssignableRoleCode("head_technician")).toBe(true);

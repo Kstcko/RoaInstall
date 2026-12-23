@@ -61,6 +61,7 @@ const TaskDetailsUI = (() => {
     return `
       <dl class="s-task-details-grid">
         <div><dt>เลขที่ SO</dt><dd>${escapeText(task.taskId || task.id)}</dd></div>
+        <div><dt>ชื่อลูกค้า</dt><dd>${escapeText(task.customerName || '-')}</dd></div>
         <div><dt>ผู้ที่แจ้ง</dt><dd>${escapeText(task.department || '-')}</dd></div>
         <div><dt>วันที่แจ้ง</dt><dd>${escapeText(task.date || '-')}</dd></div>
         <div><dt>วันที่จัดส่ง</dt><dd>${escapeText(task.dueAt || '-')}</dd></div>

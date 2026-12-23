@@ -7,6 +7,7 @@ const detailsSource = readFileSync(new URL("../../public/js/tasks/task-details-u
 const task = {
   id: "job-1",
   taskId: "SO-001",
+  customerName: "Example Customer",
   department: "Requester",
   date: "2026-01-01",
   dueAt: "2026-01-10",
@@ -125,6 +126,7 @@ describe("Read-only SO details UI", () => {
 
     const content = dom.window.document.getElementById("taskDetailsContent")!;
     expect(content.textContent).toContain("SO-001");
+    expect(content.textContent).toContain("Example Customer");
     expect(content.textContent).toContain("Install required software");
     expect(content.textContent).toContain("SN-001");
     expect(content.textContent).toContain("รอดำเนินการ");

@@ -191,7 +191,7 @@ describe("PUT /api/jobs/[jobId]/items duplicate IDs", () => {
     async (role) => {
       const itemId = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
       mocks.getCurrentUser.mockResolvedValue({ id: actorId, role });
-      mocks.connection.execute.mockImplementation(async (query: string, values?: unknown[]) => {
+      mocks.connection.execute.mockImplementation(async (query: string) => {
         if (query.includes("SELECT id,status FROM install_jobs")) return [[{ id: jobId, status: "progress" }], []];
         if (query.includes("SELECT i.id,i.item_name AS itemName,i.serial_number AS serialNumber")) {
           return [[{

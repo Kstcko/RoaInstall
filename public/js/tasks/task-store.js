@@ -8,7 +8,8 @@ const TaskStore = (() => {
     let response;
     try {
       response = await AppApi.tasks(action, data);
-    } catch {
+    } catch (error) {
+      if (error && typeof error.status === 'number') throw error;
       throw new Error('เชื่อมต่อระบบงานไม่ได้ กรุณาตรวจสอบเซิร์ฟเวอร์และลองใหม่');
     }
 
@@ -19,7 +20,9 @@ const TaskStore = (() => {
       throw new Error('เซิร์ฟเวอร์ส่งข้อมูลไม่ถูกต้อง กรุณาติดต่อผู้ดูแลระบบ');
     }
     if (!response.ok) {
-      throw new Error(result.message || result.error || 'ดำเนินการกับรายการงานไม่สำเร็จ');
+      const requestError = new Error(result.message || result.error || 'ดำเนินการกับรายการงานไม่สำเร็จ');
+      requestError.status = response.status;
+      throw requestError;
     }
     return result;
   }
@@ -102,6 +105,15 @@ const TaskStore = (() => {
       throw new Error('ข้อมูลรายชื่อผู้แจ้งจากเซิร์ฟเวอร์ไม่ถูกต้อง');
     }
     return result.requesters;
+  }
+
+  async function getNextJobNumber() {
+    await initialize();
+    const result = await request('nextNumber');
+    if (typeof result.jobNumber !== 'string' || !result.jobNumber) {
+      throw new Error('เซิร์ฟเวอร์ไม่ได้ส่งเลข SO แนะนำกลับมา');
+    }
+    return result.jobNumber;
   }
 
   // โหลดสิทธิ์ล่าสุดจาก server
@@ -239,6 +251,21 @@ const TaskStore = (() => {
     return request('updateItemProgress', { jobId, itemId, progressId, taskName, taskDescription });
   }
 
+  async function deleteItemProgress(jobId, itemId, progressId) {
+    await initialize();
+    return request('deleteItemProgress', { jobId, itemId, progressId });
+  }
+
+  async function restoreItemProgress(jobId, itemId, progressId) {
+    await initialize();
+    return request('restoreItemProgress', { jobId, itemId, progressId });
+  }
+
+  async function updateItemProgressStatus(jobId, itemId, progressId, status) {
+    await initialize();
+    return request('updateItemProgressStatus', { jobId, itemId, progressId, status });
+  }
+
   async function updateItemStatus(jobId, itemId, status, credentials = {}) {
     await initialize();
     return request('updateItemStatus', {
@@ -280,6 +307,7 @@ const TaskStore = (() => {
     getTechnicians,
     getAssistants,
     getRequesters,
+    getNextJobNumber,
     getPermissions,
     hasPermission: permission => permissions[permission] === true,
     getNotifications,
@@ -300,7 +328,12 @@ const TaskStore = (() => {
     getItemProgressHistory,
     createItemProgress,
     updateItemProgress,
+    deleteItemProgress,
+    restoreItemProgress,
+    updateItemProgressStatus,
     updateItemStatus,
     canManageItem
   };
 })();
+
+if (typeof window !== 'undefined') window.TaskStore = TaskStore;

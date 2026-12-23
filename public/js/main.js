@@ -15,6 +15,24 @@ const buildBulkUpdateSummary = results => {
   };
 };
 
+function translateUiValue(value, translations) {
+  return Object.keys(translations)
+    .sort((first, second) => second.length - first.length)
+    .reduce((text, key) => {
+      if (key === 'min') {
+        return text.replace(/(^|[^A-Za-z0-9_])min(?=$|[^A-Za-z0-9_])/g, (_match, prefix) => `${prefix}${translations[key]}`);
+      }
+      return text.split(key).join(translations[key]);
+    }, String(value));
+}
+
+function formatLocalDateInput(date) {
+  const year = date.getFullYear();
+  const month = String(date.getMonth() + 1).padStart(2, '0');
+  const day = String(date.getDate()).padStart(2, '0');
+  return `${year}-${month}-${day}`;
+}
+
 document.addEventListener('DOMContentLoaded', async function () {
 
   window.AppDashboard?.applyPageMode(document, window.location.pathname);
@@ -160,12 +178,15 @@ document.addEventListener('DOMContentLoaded', async function () {
     'Company News': 'ข่าวบริษัท', 'min read': 'นาทีในการอ่าน', 'min': 'นาที'
   };
 
-  const translationKeys = Object.keys(thaiTranslations).sort((a, b) => b.length - a.length);
-  const translate = value => translationKeys.reduce((text, key) => text.split(key).join(thaiTranslations[key]), value);
+  const translate = value => translateUiValue(value, thaiTranslations);
   const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
   const textNodes = [];
   while (walker.nextNode()) textNodes.push(walker.currentNode);
-  textNodes.forEach(node => { node.nodeValue = translate(node.nodeValue); });
+  textNodes.forEach(node => {
+    if (!node.parentElement?.closest('[translate="no"], .notranslate')) {
+      node.nodeValue = translate(node.nodeValue);
+    }
+  });
   document.querySelectorAll('[placeholder], [aria-label], [alt], [title]').forEach(element => {
     ['placeholder', 'aria-label', 'alt', 'title'].forEach(attribute => {
       if (element.hasAttribute(attribute)) element.setAttribute(attribute, translate(element.getAttribute(attribute)));
@@ -435,7 +456,15 @@ document.addEventListener('DOMContentLoaded', async function () {
   const tasksPerPage = 10;
   let techniciansCache;
   let assistantsCache;
+  let selectionMode = false;
   const selectedTaskIds = new Set();
+
+  const updateSelectionModeButton = () => {
+    const button = document.getElementById('toggleTaskSelection');
+    if (!button) return;
+    button.textContent = selectionMode ? 'ยกเลิกเลือกงาน' : 'เลือกหลายรายการ';
+    button.setAttribute('aria-pressed', String(selectionMode));
+  };
 
   const toggleTaskSelection = id => {
     if (selectedTaskIds.has(id)) {
@@ -453,6 +482,14 @@ document.addEventListener('DOMContentLoaded', async function () {
   };
 
   const setupTaskRowInteractions = () => {
+    const selectionModeButton = document.getElementById('toggleTaskSelection');
+    selectionModeButton?.addEventListener('click', () => {
+      selectionMode = !selectionMode;
+      if (!selectionMode) selectedTaskIds.clear();
+      updateSelectionModeButton();
+      showTasks();
+    });
+
     ['taskList', 'dashboardRecentTaskList'].forEach(id => {
       const taskList = document.getElementById(id);
       if (!taskList) return;
@@ -460,7 +497,9 @@ document.addEventListener('DOMContentLoaded', async function () {
         const target = event.target;
         const row = target.closest('[data-task-row]');
         if (!row) return;
-        if (target.closest('[data-select-task]')) {
+        if (id === 'taskList' && selectionMode) {
+          event.preventDefault();
+          event.stopPropagation();
           toggleTaskSelection(row.dataset.taskRow);
           return;
         }
@@ -599,6 +638,8 @@ document.addEventListener('DOMContentLoaded', async function () {
       try {
         await TaskStore.bulkDelete(ids);
         selectedTaskIds.clear();
+        selectionMode = false;
+        updateSelectionModeButton();
         await showTasks();
         await loadNotifications();
       } catch (error) {
@@ -612,6 +653,8 @@ document.addEventListener('DOMContentLoaded', async function () {
     });
     clearButton.addEventListener('click', () => {
       selectedTaskIds.clear();
+      selectionMode = false;
+      updateSelectionModeButton();
       showTasks();
     });
     cancelButton.addEventListener('click', closeDialog);
@@ -664,6 +707,8 @@ document.addEventListener('DOMContentLoaded', async function () {
       const summary = buildBulkUpdateSummary(result.results);
       const hasFailures = result.results.some(item => !item.ok);
       selectedTaskIds.clear();
+      selectionMode = false;
+      updateSelectionModeButton();
       dialog.hidden = true;
       rows.replaceChildren();
       submitButton.disabled = false;
@@ -1034,17 +1079,18 @@ document.addEventListener('DOMContentLoaded', async function () {
     const pageTasks = visibleTasks.slice((taskPage - 1) * tasksPerPage, taskPage * tasksPerPage);
     taskList.innerHTML = pageTasks.length ? pageTasks.map(task => {
       const isSelected = selectedTaskIds.has(String(task.id));
+      const taskNumber = escapeText(task.taskId || task.id);
+      const taskNumberLabel = selectionMode
+        ? `${isSelected ? 'ยกเลิกเลือก' : 'เลือก'}งาน ${taskNumber}`
+        : `เปิดรายละเอียด SO ${taskNumber}`;
       return `
       <tr data-task-row="${escapeText(task.id)}" class="${isSelected ? 'is-selected' : ''}">
         <td class="s-job-number-cell">
-          ${TaskStore.hasPermission('tasks.edit') || TaskStore.hasPermission('tasks.delete')
-            ? `<button class="task-select-button" type="button" data-select-task="${escapeText(task.id)}" aria-label="${isSelected ? 'ยกเลิกเลือก' : 'เลือก'}งาน ${escapeText(task.taskId || task.id)}" aria-pressed="${isSelected}"><i class="bi ${isSelected ? 'bi-check2-circle' : 'bi-circle'}" aria-hidden="true"></i></button>`
-            : ''}
-          <button class="s-job-number" type="button" data-view-task="${escapeText(task.id)}" aria-label="เปิดรายละเอียด SO ${escapeText(task.taskId || task.id)}">${escapeText(task.taskId || task.id)}</button>
+          <button class="s-job-number" type="button" data-view-task="${escapeText(task.id)}" aria-label="${taskNumberLabel}" ${selectionMode ? `aria-pressed="${isSelected}"` : ''}>${taskNumber}</button>
         </td>
+        <td>${escapeText(task.customerName || '-')}</td>
         <td>${escapeText(task.date || '-')}</td>
         <td>${escapeText(task.dueAt || '-')}</td>
-        <td><span class="s-job-status status-${escapeText(task.status || 'waiting')}">${escapeText(statusNames[task.status] || statusNames.waiting)}</span></td>
       </tr>
     `;
     }).join('') : `<tr><td colspan="4" class="s-table-empty">${tasks.length ? 'ไม่พบงานตามตัวกรอง' : 'ยังไม่มี SO'}</td></tr>`;
@@ -1055,6 +1101,9 @@ document.addEventListener('DOMContentLoaded', async function () {
     const deleteSelectedButton = document.getElementById('deleteSelectedTasks');
     const canEditTasks = TaskStore.hasPermission('tasks.edit');
     const canDeleteTasks = TaskStore.hasPermission('tasks.delete');
+    const selectionModeButton = document.getElementById('toggleTaskSelection');
+    if (selectionModeButton) selectionModeButton.hidden = !canEditTasks && !canDeleteTasks;
+    updateSelectionModeButton();
     if (selectionActions) selectionActions.hidden = selectedTaskIds.size === 0 || (!canEditTasks && !canDeleteTasks);
     if (openBulkEditButton) openBulkEditButton.hidden = !canEditTasks;
     if (deleteSelectedButton) deleteSelectedButton.hidden = !canDeleteTasks;
@@ -1195,13 +1244,19 @@ document.addEventListener('DOMContentLoaded', async function () {
       assetIdentifiersField.addEventListener('input', () => assetIdentifiersField.setCustomValidity(''));
     }
     if (dateInput && !dateInput.value) {
-      dateInput.value = new Date().toISOString().slice(0, 10);
+      dateInput.value = formatLocalDateInput(new Date());
     }
     if (dateInput && dueAtInput) {
-      dueAtInput.min = dateInput.value;
-      dateInput.addEventListener('change', () => {
+      let deliveryDateWasChosen = Boolean(editId || dueAtInput.value);
+      if (!editId && !dueAtInput.value) dueAtInput.value = dateInput.value;
+      const updateDeliveryDateMinimum = () => {
         dueAtInput.min = dateInput.value;
-      });
+        if (!editId && !deliveryDateWasChosen) dueAtInput.value = dateInput.value;
+      };
+      dueAtInput.addEventListener('input', () => { deliveryDateWasChosen = true; });
+      dueAtInput.addEventListener('change', () => { deliveryDateWasChosen = true; });
+      dateInput.addEventListener('change', updateDeliveryDateMinimum);
+      updateDeliveryDateMinimum();
     }
 
     // โหลดรายชื่อหัวหน้าช่าง/ผู้ช่วยเฉพาะผู้ที่มีสิทธิ์มอบหมาย (Head Technician)
@@ -1210,7 +1265,16 @@ document.addEventListener('DOMContentLoaded', async function () {
     const assignmentFields = document.getElementById('jobAssignmentFields');
     const taskNumberField = document.getElementById('taskNumberField');
     const taskNumberInput = document.getElementById('taskId');
+    const customerNameInput = document.getElementById('customerName');
     const canAssign = TaskStore.hasPermission('tasks.assign');
+    if (taskNumberField && !editId) taskNumberField.classList.remove('d-none');
+    if (taskNumberInput && !editId) {
+      taskNumberInput.readOnly = false;
+      taskNumberInput.addEventListener('input', () => {
+        taskNumberInput.dataset.autoGenerated = 'false';
+        taskNumberInput.setCustomValidity('');
+      });
+    }
     let availableAssistants = [];
     if (technicianSelect && editId) technicianSelect.required = true;
     if (!canAssign || !editId) {
@@ -1235,6 +1299,22 @@ document.addEventListener('DOMContentLoaded', async function () {
       }
     }
 
+    if (!editId && taskNumberInput) {
+      taskNumberInput.disabled = true;
+      submitButton.disabled = true;
+      try {
+        taskNumberInput.value = await TaskStore.getNextJobNumber();
+        taskNumberInput.dataset.autoGenerated = 'true';
+        taskNumberInput.disabled = false;
+        submitButton.disabled = false;
+      } catch (error) {
+        taskNumberInput.disabled = false;
+        showTaskError(error);
+        submitButton.disabled = true;
+        return;
+      }
+    }
+
     let oldTask = null;
     if (editId) {
       submitButton.disabled = true;
@@ -1250,6 +1330,7 @@ document.addEventListener('DOMContentLoaded', async function () {
         if (taskNumberField) taskNumberField.classList.remove('d-none');
         if (taskNumberInput) taskNumberInput.readOnly = true;
         document.getElementById('taskId').value = oldTask.taskId || oldTask.id;
+        if (customerNameInput) customerNameInput.value = oldTask.customerName || '';
         document.getElementById('assetIdentifiers').value = Array.isArray(oldTask.items) && oldTask.items.length
           ? oldTask.items.map(item => item.serialNumber || '').filter(Boolean).join('\n')
           : oldTask.assetIdentifier || '';
@@ -1310,7 +1391,11 @@ document.addEventListener('DOMContentLoaded', async function () {
         : oldTask?.installationAssistantId ? { assistantId: oldTask.installationAssistantId } : {};
       const task = {
         id: editId,
-        ...(editId ? { taskId: formData.get('taskId') } : {}),
+        taskId: formData.get('taskId'),
+        ...(editId ? {} : {
+          autoGeneratedJobNumber: taskNumberInput?.dataset.autoGenerated === 'true',
+        }),
+        customerName: formData.get('customerName'),
         assetIdentifier: assetIdentifiers[0] || '',
         assetIdentifiers,
         items: oldTask?.items || [],
@@ -1347,7 +1432,9 @@ document.addEventListener('DOMContentLoaded', async function () {
             title: 'สร้างใบงานสำเร็จ'
           });
         }
-        window.location.href = '/services';
+        // The legacy page uses Next rewrites and has no Next router context.
+        // eslint-disable-next-line @next/next/no-location-assign-relative-destination
+        window.location.assign('/services');
       } catch (error) {
         showTaskError(error);
         submitButton.disabled = false;

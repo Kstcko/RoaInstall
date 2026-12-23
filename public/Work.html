@@ -29,7 +29,7 @@
 			<div class="work-row">
 				<div id="taskNumberField" class="work-field d-none">
 					<label for="taskId">เลขที่งาน</label>
-					<input id="taskId" name="taskId" type="text" readonly>
+					<input id="taskId" name="taskId" type="text" maxlength="100" required>
 				</div>
 				<div class="work-field">
 					<label for="date">วันที่แจ้ง</label>
@@ -44,6 +44,10 @@
 			<div class="work-field">
 				<label for="dueAt">วันที่จัดส่ง</label>
 				<input id="dueAt" name="dueAt" type="date" required>
+			</div>
+			<div class="work-field">
+				<label for="customerName">ชื่อลูกค้า</label>
+				<input id="customerName" name="customerName" type="text" maxlength="255" autocomplete="organization">
 			</div>
 			</fieldset>
 
@@ -87,12 +91,12 @@
 		</form>
 	</main>
 
-	<script src="/js/api-compat.js?v=20261222-1"></script>
+	<script src="/js/api-compat.js?v=20261222-5"></script>
 	<script src="/js/core/storage.js"></script>
 	<script src="/js/core/auth.js"></script>
-	<script src="/js/core/app-shell.js?v=20261222-3"></script>
+	<script src="/js/core/app-shell.js?v=20261222-4"></script>
 	<script src="/js/core/dialogs.js?v=20261013-1"></script>
-	<script src="/js/tasks/task-store.js?v=20261222-1"></script>
-	<script src="/js/main.js?v=20261222-3"></script>
+	<script src="/js/tasks/task-store.js?v=20261222-4"></script>
+	<script src="/js/main.js?v=20261222-5"></script>
 </body>
 </html>

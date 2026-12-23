@@ -401,7 +401,7 @@ describe("PATCH /api/staff/users/[userId] administrator safeguards", () => {
     );
   });
 
-  it("removes assignments when a Technician is demoted to a non-assignable Role", async () => {
+  it("removes Main assignments when a Technician is demoted to Intern", async () => {
     const item: CleanupItem = {
       id: "item-demote",
       serialNumber: "SN-DEMOTE",
@@ -472,6 +472,122 @@ describe("PATCH /api/staff/users/[userId] administrator safeguards", () => {
     expect(mocks.connection.execute).toHaveBeenCalledWith(
       expect.stringContaining("INSERT INTO item_assignment_logs"),
       expect.arrayContaining([item.id, "SN-INTERN", targetId, null, "updated", actorId]),
+    );
+    expect(mocks.connection.commit).toHaveBeenCalledOnce();
+  });
+
+  it("removes historical Intern Assistant assignments when the account is demoted", async () => {
+    const item: CleanupItem = {
+      id: "item-intern-demoted",
+      serialNumber: "SN-INTERN-DEMOTED",
+      mainAssigneeId: "55555555-5555-4555-8555-555555555555",
+      assistantAssigneeId: targetId,
+    };
+    mockAssignmentCleanup({
+      accountRole: "intern",
+      nextRoleCode: "user",
+      jobStatuses: { "job-active": "progress" },
+      itemsByJob: { "job-active": [item] },
+      assignmentRows: { [item.id]: item },
+    });
+    const { PATCH } = await import("@/app/api/staff/users/[userId]/route");
+
+    const response = await PATCH(new Request(`http://localhost/api/staff/users/${targetId}`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ role: "user" }),
+    }), { params: Promise.resolve({ userId: targetId }) });
+
+    expect(response.status).toBe(200);
+    expect(mocks.connection.execute).toHaveBeenCalledWith(
+      expect.stringContaining("SET main_assignee_id=?,assistant_assignee_id=?,assigned_by=?"),
+      [item.mainAssigneeId, null, actorId, `assignment-${item.id}`],
+    );
+    expect(mocks.connection.execute).toHaveBeenCalledWith(
+      expect.stringContaining("INSERT INTO item_assignment_logs"),
+      expect.arrayContaining([item.id, "SN-INTERN-DEMOTED", targetId, null, "updated", actorId]),
+    );
+    expect(mocks.connection.commit).toHaveBeenCalledOnce();
+  });
+
+  it("preserves an Intern's Assistant assignment when the role remains Intern", async () => {
+    const item: CleanupItem = {
+      id: "item-intern-retained",
+      serialNumber: "SN-INTERN-RETAINED",
+      mainAssigneeId: "55555555-5555-4555-8555-555555555555",
+      assistantAssigneeId: targetId,
+    };
+    mockAssignmentCleanup({
+      accountRole: "intern",
+      nextRoleCode: "intern",
+      jobStatuses: { "job-active": "progress" },
+      itemsByJob: { "job-active": [item] },
+      assignmentRows: { [item.id]: item },
+    });
+    const { PATCH } = await import("@/app/api/staff/users/[userId]/route");
+
+    const response = await PATCH(new Request(`http://localhost/api/staff/users/${targetId}`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ role: "intern" }),
+    }), { params: Promise.resolve({ userId: targetId }) });
+
+    expect(response.status).toBe(200);
+    expect(mocks.connection.execute).not.toHaveBeenCalledWith(
+      expect.stringContaining("SET main_assignee_id=?,assistant_assignee_id=?,assigned_by=?"),
+      expect.any(Array),
+    );
+    expect(mocks.connection.execute).not.toHaveBeenCalledWith(
+      expect.stringContaining("INSERT INTO item_assignment_logs"),
+      expect.any(Array),
+    );
+    expect(mocks.connection.commit).toHaveBeenCalledOnce();
+  });
+
+  it("removes a Technician's Main assignment but preserves their Assistant assignment when demoted to Intern", async () => {
+    const mainItem: CleanupItem = {
+      id: "item-tech-main",
+      serialNumber: "SN-TECH-MAIN",
+      mainAssigneeId: targetId,
+      assistantAssigneeId: null,
+    };
+    const assistantItem: CleanupItem = {
+      id: "item-tech-assistant",
+      serialNumber: "SN-TECH-ASSISTANT",
+      mainAssigneeId: "55555555-5555-4555-8555-555555555555",
+      assistantAssigneeId: targetId,
+    };
+    mockAssignmentCleanup({
+      accountRole: "technician",
+      nextRoleCode: "intern",
+      jobStatuses: { "job-active": "progress" },
+      itemsByJob: { "job-active": [mainItem, assistantItem] },
+      assignmentRows: { [mainItem.id]: mainItem, [assistantItem.id]: assistantItem },
+    });
+    const { PATCH } = await import("@/app/api/staff/users/[userId]/route");
+
+    const response = await PATCH(new Request(`http://localhost/api/staff/users/${targetId}`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ role: "intern" }),
+    }), { params: Promise.resolve({ userId: targetId }) });
+
+    expect(response.status).toBe(200);
+    expect(mocks.connection.execute).toHaveBeenCalledWith(
+      expect.stringContaining("DELETE FROM item_assignments WHERE id=?"),
+      [`assignment-${mainItem.id}`],
+    );
+    expect(mocks.connection.execute).not.toHaveBeenCalledWith(
+      expect.stringContaining("DELETE FROM item_assignments WHERE id=?"),
+      [`assignment-${assistantItem.id}`],
+    );
+    expect(mocks.connection.execute).not.toHaveBeenCalledWith(
+      expect.stringContaining("SET main_assignee_id=?,assistant_assignee_id=?,assigned_by=?"),
+      [assistantItem.mainAssigneeId, null, actorId, `assignment-${assistantItem.id}`],
+    );
+    expect(mocks.connection.execute).toHaveBeenCalledWith(
+      expect.stringContaining("INSERT INTO item_assignment_logs"),
+      expect.arrayContaining([mainItem.id, "SN-TECH-MAIN", targetId, null, "removed", actorId]),
     );
     expect(mocks.connection.commit).toHaveBeenCalledOnce();
   });

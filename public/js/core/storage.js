@@ -40,3 +40,5 @@ const AppStorage = {
     sessionStorage.removeItem(key);
   }
 };
+
+if (typeof window !== 'undefined') window.AppStorage = AppStorage;

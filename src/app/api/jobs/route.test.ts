@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const mocks = vi.hoisted(() => ({
   getCurrentUser: vi.fn(),
@@ -41,25 +41,35 @@ const itemId = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
 const internId = "55555555-5555-4555-8555-555555555555";
 let sequenceExists = false;
 let sequenceLastNumber = 0;
+let customerNameColumnExists = false;
 let activeSupervisorId: string | null = actorId;
 let occupiedJobNumbers = new Set<string>();
 let failQuery: string | null = null;
 let failWithDuplicate = false;
 let deadlockQueryOnce: string | null = null;
-let transactionSequenceState: { exists: boolean; lastNumber: number } | null = null;
+let transactionSequenceState: {
+  exists: boolean;
+  lastNumber: number;
+  occupiedJobNumbers: Set<string>;
+} | null = null;
 
-function createRequest(items: Record<string, unknown>[] = [], assistantId?: string, supervisorId = actorId) {
+function createRequest(
+  items: Record<string, unknown>[] = [],
+  assistantId?: string,
+  supervisorId = actorId,
+  overrides: Record<string, unknown> = {},
+) {
   return new Request("http://localhost/api/jobs", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({
-      jobNumber: "JOB-001",
       jobName: "Computer installation",
       supervisorId,
       assistantId,
       createdDate: "2026-01-01",
       deliveryDate: "2026-01-02",
       items,
+      ...overrides,
     }),
   });
 }
@@ -67,6 +77,8 @@ function createRequest(items: Record<string, unknown>[] = [], assistantId?: stri
 describe("POST /api/jobs S/N validation", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date("2026-01-01T12:00:00.000Z"));
     mocks.getCurrentUser.mockResolvedValue({ id: actorId, role: "head_technician" });
     mocks.getDatabase.mockReturnValue({ execute: mocks.execute, getConnection: mocks.getConnection });
     mocks.execute.mockResolvedValue([[{ id: actorId }], []]);
@@ -77,6 +89,7 @@ describe("POST /api/jobs S/N validation", () => {
     mocks.validateCsrfToken.mockResolvedValue(true);
     sequenceExists = false;
     sequenceLastNumber = 0;
+    customerNameColumnExists = false;
     activeSupervisorId = actorId;
     occupiedJobNumbers = new Set();
     failQuery = null;
@@ -84,12 +97,17 @@ describe("POST /api/jobs S/N validation", () => {
     deadlockQueryOnce = null;
     transactionSequenceState = null;
     mocks.connection.beginTransaction.mockImplementation(async () => {
-      transactionSequenceState = { exists: sequenceExists, lastNumber: sequenceLastNumber };
+      transactionSequenceState = {
+        exists: sequenceExists,
+        lastNumber: sequenceLastNumber,
+        occupiedJobNumbers: new Set(occupiedJobNumbers),
+      };
     });
     mocks.connection.rollback.mockImplementation(async () => {
       if (transactionSequenceState) {
         sequenceExists = transactionSequenceState.exists;
         sequenceLastNumber = transactionSequenceState.lastNumber;
+        occupiedJobNumbers = new Set(transactionSequenceState.occupiedJobNumbers);
       }
     });
     mocks.connection.execute.mockImplementation(async (query: string, values?: unknown[]) => {
@@ -133,7 +151,10 @@ describe("POST /api/jobs S/N validation", () => {
       }
       if (query.includes("FROM job_sequences") && query.includes("WHERE sequence_year=? AND prefix=?")) {
         return [sequenceExists ? [{
-          id: "70000000-0000-4000-8000-000000000070",
+          id: "70000000-0000-4000-8000-000000002026",
+          sequenceYear: 2026,
+          prefix: "SO69-",
+          lastNumber: sequenceLastNumber,
         }] : [], []];
       }
       if (query.includes("INSERT IGNORE INTO job_sequences")) {
@@ -142,11 +163,17 @@ describe("POST /api/jobs S/N validation", () => {
       }
       if (query.includes("FROM job_sequences WHERE id=? FOR UPDATE")) {
         return [sequenceExists ? [{
-          id: "70000000-0000-4000-8000-000000000070",
-          sequenceYear: 0,
-          prefix: "SO70-",
+          id: "70000000-0000-4000-8000-000000002026",
+          sequenceYear: 2026,
+          prefix: "SO69-",
           lastNumber: sequenceLastNumber,
         }] : [], []];
+      }
+      if (query.includes("SELECT job_number AS jobNumber FROM install_jobs WHERE job_number LIKE ?")) {
+        const prefix = String(values?.[0] ?? "").replace(/%$/, "");
+        return [[...occupiedJobNumbers]
+          .filter((jobNumber) => jobNumber.startsWith(prefix))
+          .map((jobNumber) => ({ jobNumber })), []];
       }
       if (query.includes("SELECT id FROM install_jobs WHERE job_number=?")) {
         return [occupiedJobNumbers.has(String(values?.[0])) ? [{ id: "existing-job" }] : [], []];
@@ -155,8 +182,35 @@ describe("POST /api/jobs S/N validation", () => {
         sequenceLastNumber = Number(values?.[0]);
         return [{ affectedRows: 1 }, []];
       }
+      if (query.includes("INSERT INTO install_jobs")) {
+        occupiedJobNumbers.add(String(values?.[1] ?? ""));
+      }
       return [{ affectedRows: 1 }, []];
     });
+    mocks.execute.mockImplementation(async (query: string, values?: unknown[]) => {
+      if (query.includes("INFORMATION_SCHEMA.COLUMNS")) {
+        return [customerNameColumnExists ? [{ COLUMN_NAME: "customer_name" }] : [], []];
+      }
+      if (query.includes("FROM job_sequences") && query.includes("WHERE sequence_year=? AND prefix=?")) {
+        return [sequenceExists ? [{
+          id: "70000000-0000-4000-8000-000000002026",
+          sequenceYear: 2026,
+          prefix: "SO69-",
+          lastNumber: sequenceLastNumber,
+        }] : [], []];
+      }
+      if (query.includes("SELECT job_number AS jobNumber FROM install_jobs WHERE job_number LIKE ?")) {
+        const prefix = String(values?.[0] ?? "").replace(/%$/, "");
+        return [[...occupiedJobNumbers]
+          .filter((jobNumber) => jobNumber.startsWith(prefix))
+          .map((jobNumber) => ({ jobNumber })), []];
+      }
+      return [[], []];
+    });
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
   });
 
   it("denies Intern SO creation before CSRF or database access", async () => {
@@ -180,7 +234,7 @@ describe("POST /api/jobs S/N validation", () => {
     const body = await response.json();
 
     expect(response.status).toBe(201);
-    expect(body.jobNumber).toBe("SO70-001");
+    expect(body.jobNumber).toBe("SO69-001");
     expect(mocks.connection.commit).toHaveBeenCalledOnce();
     expect(mocks.connection.execute).not.toHaveBeenCalledWith(
       expect.stringContaining("INSERT INTO install_job_items"),
@@ -191,7 +245,35 @@ describe("POST /api/jobs S/N validation", () => {
       expect.any(Array),
     );
     expect(mocks.connection.execute.mock.calls.find(([query]) =>
-      typeof query === "string" && query.includes("INSERT INTO install_jobs"))?.[1]?.[1]).toBe("SO70-001");
+      typeof query === "string" && query.includes("INSERT INTO install_jobs"))?.[1]?.[1]).toBe("SO69-001");
+  });
+
+  it.each([
+    ["undefined", undefined],
+    ["null", null],
+    ["empty", ""],
+  ])("falls back to the created date when delivery date is %s", async (_label, deliveryDate) => {
+    const { POST } = await import("@/app/api/jobs/route");
+
+    const response = await POST(createRequest([], undefined, actorId, { deliveryDate }));
+    const jobInsert = mocks.connection.execute.mock.calls.find(([query]) =>
+      typeof query === "string" && query.includes("INSERT INTO install_jobs"),
+    );
+
+    expect(response.status).toBe(201);
+    expect(jobInsert?.[1]?.[6]).toBe("2026-01-01");
+  });
+
+  it("preserves an explicitly supplied delivery date", async () => {
+    const { POST } = await import("@/app/api/jobs/route");
+
+    const response = await POST(createRequest([], undefined, actorId, { deliveryDate: "2026-01-07" }));
+    const jobInsert = mocks.connection.execute.mock.calls.find(([query]) =>
+      typeof query === "string" && query.includes("INSERT INTO install_jobs"),
+    );
+
+    expect(response.status).toBe(201);
+    expect(jobInsert?.[1]?.[6]).toBe("2026-01-07");
   });
 
   it("creates an SO with S/N but no Main Technician or Assistant assignments", async () => {
@@ -217,36 +299,37 @@ describe("POST /api/jobs S/N validation", () => {
     expect(mocks.connection.commit).toHaveBeenCalledOnce();
   });
 
-  it("increments the first-row sequence and returns SO70-001 then SO70-002", async () => {
+  it("increments the first-row sequence and returns SO69-001 then SO69-002", async () => {
     const { POST } = await import("@/app/api/jobs/route");
 
     const first = await POST(createRequest());
     const second = await POST(createRequest());
 
-    expect((await first.json()).jobNumber).toBe("SO70-001");
-    expect((await second.json()).jobNumber).toBe("SO70-002");
+    expect((await first.json()).jobNumber).toBe("SO69-001");
+    expect((await second.json()).jobNumber).toBe("SO69-002");
     expect(mocks.connection.execute).toHaveBeenCalledWith(
       expect.stringContaining("INSERT IGNORE INTO job_sequences"),
-      ["70000000-0000-4000-8000-000000000070", 0, "SO70-"],
+      ["70000000-0000-4000-8000-000000002026", 2026, "SO69-"],
     );
     expect(mocks.connection.execute).toHaveBeenCalledWith(
       expect.stringContaining("WHERE id=? FOR UPDATE"),
-      ["70000000-0000-4000-8000-000000000070"],
+      ["70000000-0000-4000-8000-000000002026"],
     );
   });
 
   it("formats 999 with three digits and expands to four digits after 999", async () => {
     sequenceExists = true;
     sequenceLastNumber = 998;
+    occupiedJobNumbers = new Set(["SO69-998"]);
     const { POST } = await import("@/app/api/jobs/route");
 
     const nineHundredNinetyNine = await POST(createRequest());
     const oneThousand = await POST(createRequest());
     const oneThousandOne = await POST(createRequest());
 
-    expect((await nineHundredNinetyNine.json()).jobNumber).toBe("SO70-999");
-    expect((await oneThousand.json()).jobNumber).toBe("SO70-1000");
-    expect((await oneThousandOne.json()).jobNumber).toBe("SO70-1001");
+    expect((await nineHundredNinetyNine.json()).jobNumber).toBe("SO69-999");
+    expect((await oneThousand.json()).jobNumber).toBe("SO69-1000");
+    expect((await oneThousandOne.json()).jobNumber).toBe("SO69-1001");
   });
 
   it("serializes concurrent first-row creates in the transaction mock", async () => {
@@ -286,7 +369,10 @@ describe("POST /api/jobs S/N validation", () => {
           if (query.includes("WHERE sequence_year=? AND prefix=?")) {
             if (!state.exists) return [[], []];
             return [[{
-              id: "70000000-0000-4000-8000-000000000070",
+              id: "70000000-0000-4000-8000-000000002026",
+              sequenceYear: 2026,
+              prefix: "SO69-",
+              lastNumber: state.lastNumber,
             }], []];
           }
           if (query.includes("INSERT IGNORE INTO job_sequences")) {
@@ -297,11 +383,17 @@ describe("POST /api/jobs S/N validation", () => {
           if (query.includes("FROM job_sequences WHERE id=? FOR UPDATE")) {
             if (!releaseSequenceLock) releaseSequenceLock = await acquireSequenceLock();
             return [[{
-              id: "70000000-0000-4000-8000-000000000070",
-              sequenceYear: 0,
-              prefix: "SO70-",
+              id: "70000000-0000-4000-8000-000000002026",
+              sequenceYear: 2026,
+              prefix: "SO69-",
               lastNumber: state.lastNumber,
             }], []];
+          }
+          if (query.includes("SELECT job_number AS jobNumber FROM install_jobs WHERE job_number LIKE ?")) {
+            const prefix = String(values[0]).replace(/%$/, "");
+            return [[...state.jobs]
+              .filter((jobNumber) => jobNumber.startsWith(prefix))
+              .map((jobNumber) => ({ jobNumber })), []];
           }
           if (query.includes("SELECT id FROM install_jobs WHERE job_number=?")) {
             return [state.jobs.has(String(values[0])) ? [{ id: "existing" }] : [], []];
@@ -337,19 +429,144 @@ describe("POST /api/jobs S/N validation", () => {
 
     const bodies = await Promise.all(responses.map((response) => response.json()));
     expect(responses.map((response) => response.status)).toEqual([201, 201]);
-    expect(bodies.map((body) => body.jobNumber).sort()).toEqual(["SO70-001", "SO70-002"]);
+    expect(bodies.map((body) => body.jobNumber).sort()).toEqual(["SO69-001", "SO69-002"]);
     expect(state.jobs.size).toBe(2);
   });
 
   it("skips a previously used SO number without changing that existing job", async () => {
     sequenceExists = true;
-    occupiedJobNumbers = new Set(["SO70-001"]);
+    occupiedJobNumbers = new Set(["SO69-001"]);
     const { POST } = await import("@/app/api/jobs/route");
 
     const response = await POST(createRequest());
 
-    expect((await response.json()).jobNumber).toBe("SO70-002");
+    expect((await response.json()).jobNumber).toBe("SO69-002");
     expect(sequenceLastNumber).toBe(2);
+    const savedNumberRead = mocks.connection.execute.mock.calls.find(
+      ([query]) => typeof query === "string" &&
+        query.includes("SELECT job_number AS jobNumber FROM install_jobs WHERE job_number LIKE ?"),
+    );
+    expect(savedNumberRead?.[0]).toContain("FOR UPDATE");
+  });
+
+  it("uses the highest saved current-year pattern number regardless of source", async () => {
+    sequenceExists = true;
+    sequenceLastNumber = 20;
+    occupiedJobNumbers = new Set(["CUSTOM-ABC", "SO68-099"]);
+    const { POST } = await import("@/app/api/jobs/route");
+
+    const customPattern = await POST(createRequest([], undefined, actorId, { jobNumber: "SO69-050" }));
+    expect(customPattern.status).toBe(201);
+    expect((await customPattern.json()).jobNumber).toBe("SO69-050");
+
+    const response = await POST(createRequest());
+
+    expect(response.status).toBe(201);
+    expect((await response.json()).jobNumber).toBe("SO69-051");
+    expect(sequenceLastNumber).toBe(51);
+  });
+
+  it("accepts a unique custom SO while keeping duplicate validation", async () => {
+    const { POST } = await import("@/app/api/jobs/route");
+    const customRequest = () => createRequest([], undefined, actorId, { jobNumber: "CUSTOM-ABC" });
+
+    const first = await POST(customRequest());
+    expect(first.status).toBe(201);
+    expect((await first.json()).jobNumber).toBe("CUSTOM-ABC");
+    expect(sequenceLastNumber).toBe(0);
+
+    occupiedJobNumbers.add("CUSTOM-ABC");
+    const duplicate = await POST(customRequest());
+    expect(duplicate.status).toBe(409);
+    expect(await duplicate.json()).toMatchObject({ error: "เลข SO ซ้ำกับข้อมูลเดิม" });
+  });
+
+  it("does not fail legacy SO creation when the customer schema is absent", async () => {
+    const { POST } = await import("@/app/api/jobs/route");
+    const response = await POST(createRequest([], undefined, actorId, { customerName: null }));
+
+    expect(response.status).toBe(201);
+    const insert = mocks.connection.execute.mock.calls.find(
+      ([query]) => typeof query === "string" && query.includes("INSERT INTO install_jobs"),
+    );
+    expect(insert?.[0]).not.toContain("customer_name");
+  });
+
+  it("refuses a non-empty customer name until the database schema is available", async () => {
+    const { POST } = await import("@/app/api/jobs/route");
+    const response = await POST(createRequest([], undefined, actorId, { customerName: "Example Customer" }));
+
+    expect(response.status).toBe(503);
+    expect(await response.json()).toMatchObject({ error: expect.stringContaining("Schema") });
+    expect(mocks.getConnection).not.toHaveBeenCalled();
+  });
+
+  it("persists Customer Name when the optional database column exists", async () => {
+    customerNameColumnExists = true;
+    const { POST } = await import("@/app/api/jobs/route");
+    const response = await POST(createRequest([], undefined, actorId, { customerName: "Example Customer" }));
+
+    expect(response.status).toBe(201);
+    const insert = mocks.connection.execute.mock.calls.find(
+      ([query]) => typeof query === "string" && query.includes("INSERT INTO install_jobs"),
+    );
+    expect(insert?.[0]).toContain("customer_name");
+    expect(insert?.[1]).toContain("Example Customer");
+  });
+
+  it("returns a Bangkok Buddhist-year sequence suggestion using saved matching numbers", async () => {
+    sequenceExists = true;
+    sequenceLastNumber = 20;
+    occupiedJobNumbers = new Set(["SO69-050", "CUSTOM-ABC", "SO68-099"]);
+    mocks.getCurrentUser.mockResolvedValue({ id: actorId, role: "store" });
+    mocks.execute.mockImplementation(async (query: string, values?: unknown[]) => {
+      if (query.includes("FROM job_sequences")) {
+        return [[{
+          id: "70000000-0000-4000-8000-000000002026",
+          sequenceYear: 2026,
+          prefix: "SO69-",
+          lastNumber: sequenceLastNumber,
+        }], []];
+      }
+      if (query.includes("SELECT job_number AS jobNumber FROM install_jobs WHERE job_number LIKE ?")) {
+        const prefix = String(values?.[0] ?? "").replace(/%$/, "");
+        return [[...occupiedJobNumbers]
+          .filter((jobNumber) => jobNumber.startsWith(prefix))
+          .map((jobNumber) => ({ jobNumber })), []];
+      }
+      return [[], []];
+    });
+    const { GET } = await import("@/app/api/jobs/route");
+
+    const response = await GET(new Request("http://localhost/api/jobs?nextNumber=1"));
+
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual({ jobNumber: "SO69-051" });
+    expect(mocks.requirePermission).toHaveBeenCalledWith(actorId, "jobs.create");
+    expect(mocks.requirePermission).not.toHaveBeenCalledWith(actorId, "jobs.view");
+  });
+
+  it("starts a fresh SO prefix for the next Buddhist year", async () => {
+    vi.setSystemTime(new Date("2026-12-31T17:00:00.000Z"));
+    mocks.getCurrentUser.mockResolvedValue({ id: actorId, role: "store" });
+    const { GET } = await import("@/app/api/jobs/route");
+
+    const response = await GET(new Request("http://localhost/api/jobs?nextNumber=1"));
+
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual({ jobNumber: "SO70-001" });
+  });
+
+  it("uses saved matching SOs instead of a stale sequence counter", async () => {
+    sequenceExists = true;
+    sequenceLastNumber = 90;
+    mocks.getCurrentUser.mockResolvedValue({ id: actorId, role: "store" });
+    const { GET } = await import("@/app/api/jobs/route");
+
+    const response = await GET(new Request("http://localhost/api/jobs?nextNumber=1"));
+
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual({ jobNumber: "SO69-001" });
   });
 
   it.each([
@@ -608,7 +825,7 @@ describe("POST /api/jobs S/N validation", () => {
   });
 });
 
-describe("GET /api/jobs technician visibility", () => {
+describe("GET /api/jobs role visibility", () => {
   beforeEach(() => {
     vi.clearAllMocks();
     mocks.getCurrentUser.mockResolvedValue({ id: actorId, role: "technician" });
@@ -618,7 +835,7 @@ describe("GET /api/jobs technician visibility", () => {
       if (query.includes("SELECT COUNT(*) AS total FROM install_jobs j")) return [[{ total: 1 }], []];
       if (query.includes("SELECT j.status,COUNT(*) AS total")) return [[{ status: "waiting", total: 1 }], []];
       if (query.includes("SELECT j.id,j.created_by AS createdById,j.job_number AS jobNumber")) {
-        return [[{ id: "job-id", createdById: actorId, status: "waiting" }], []];
+        return [[{ id: "job-id", createdById: actorId, customerName: null, status: "waiting" }], []];
       }
       if (query.includes("SELECT i.id,i.job_id AS jobId")) {
         return [[{ id: "item-id", jobId: "job-id", status: "progress" }], []];
@@ -627,31 +844,41 @@ describe("GET /api/jobs technician visibility", () => {
     });
   });
 
-  it("returns all jobs and active S/N without applying assignment write scope", async () => {
-    const { GET } = await import("@/app/api/jobs/route");
+  it.each(["admin", "store", "head_technician", "technician", "intern", "user"])(
+    "returns all jobs and active S/N for %s without applying assignment write scope",
+    async (role) => {
+      mocks.getCurrentUser.mockResolvedValue({ id: actorId, role });
+      const { GET } = await import("@/app/api/jobs/route");
 
-    const response = await GET(new Request("http://localhost/api/jobs"));
+      const response = await GET(new Request("http://localhost/api/jobs"));
 
-    expect(response.status).toBe(200);
-    const body = await response.json();
-    expect(body.jobs[0]).toMatchObject({
-      id: "job-id",
-      createdById: actorId,
-      items: [{ id: "item-id", status: "progress" }],
-    });
-    const jobQueries = mocks.execute.mock.calls.filter(
-      ([query]) => typeof query === "string" && query.includes("FROM install_jobs j"),
-    );
-    expect(jobQueries.length).toBeGreaterThan(0);
-    for (const [query, values] of jobQueries) {
-      expect(query).not.toContain("scoped_assignment");
-      expect(values).toEqual([]);
-    }
+      expect(response.status).toBe(200);
+      expect(mocks.requirePermission).toHaveBeenCalledWith(actorId, "jobs.view");
+      const body = await response.json();
+      expect(body.jobs[0]).toMatchObject({
+        id: "job-id",
+        createdById: actorId,
+        customerName: null,
+        items: [{ id: "item-id", status: "progress" }],
+      });
+      const jobQueries = mocks.execute.mock.calls.filter(
+        ([query]) => typeof query === "string" && query.includes("FROM install_jobs j"),
+      );
+      expect(jobQueries.length).toBeGreaterThan(0);
+      for (const [query, values] of jobQueries) {
+        expect(query).not.toContain("scoped_assignment");
+        expect(values).toEqual([]);
+      }
+      const jobDataQuery = jobQueries.find(
+        ([query]) => typeof query === "string" && query.includes("SELECT j.id,j.created_by AS createdById"),
+      );
+      expect(jobDataQuery?.[0]).toContain("NULL AS customerName");
 
-    const itemQuery = mocks.execute.mock.calls.find(
-      ([query]) => typeof query === "string" && query.includes("SELECT i.id,i.job_id AS jobId"),
-    );
-    expect(itemQuery?.[0]).not.toContain("COALESCE(ia.main_assignee_id,i.assigned_user_id)=?");
-    expect(itemQuery?.[1]).toEqual(["job-id"]);
-  });
+      const itemQuery = mocks.execute.mock.calls.find(
+        ([query]) => typeof query === "string" && query.includes("SELECT i.id,i.job_id AS jobId"),
+      );
+      expect(itemQuery?.[0]).not.toContain("COALESCE(ia.main_assignee_id,i.assigned_user_id)=?");
+      expect(itemQuery?.[1]).toEqual(["job-id"]);
+    },
+  );
 });

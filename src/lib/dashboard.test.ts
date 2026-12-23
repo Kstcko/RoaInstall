@@ -49,6 +49,10 @@ const servicesSource = readFileSync(
   new URL("../../public/services.html", import.meta.url),
   "utf8",
 );
+const servicesCssSource = readFileSync(
+  new URL("../../public/css/services.css", import.meta.url),
+  "utf8",
+);
 const workSource = readFileSync(
   new URL("../../public/Work.html", import.meta.url),
   "utf8",
@@ -109,11 +113,33 @@ function createSummaryCards() {
   return container;
 }
 
+type MainDashboardOptions = {
+  permissions?: Record<string, boolean>;
+  includeTaskForm?: boolean;
+  timezoneBoundary?: boolean;
+};
+
 async function loadMainDashboard(
   taskResult: Record<string, unknown>[] | Error | Promise<Record<string, unknown>[]>,
   role = "user",
+  options: MainDashboardOptions = {},
 ) {
+  const taskForm = options.includeTaskForm ? `
+    <form id="taskForm">
+      <input id="department" name="department">
+      <input id="date" name="date" type="date">
+      <input id="dueAt" name="dueAt" type="date">
+      <button id="saveButton" type="submit" hidden>บันทึก</button>
+    </form>
+  ` : "";
   const dom = new JSDOM(`
+    <button id="toggleTaskSelection" aria-pressed="false" hidden>เลือกหลายรายการ</button>
+    <div id="selectionActions" hidden>
+      <span id="selectedTaskCount">0</span>
+      <button id="openBulkEdit" type="button"></button>
+      <button id="deleteSelectedTasks" type="button"></button>
+      <button id="clearTaskSelection" type="button"></button>
+    </div>
     <section id="dashboardSummary" aria-busy="true">
       <p id="dashboardSummaryMessage" data-state="loading">กำลังโหลดข้อมูล SO...</p>
       <div id="dashboardSummaryCards" hidden>
@@ -125,6 +151,10 @@ async function loadMainDashboard(
     </section>
     <table><tbody id="dashboardRecentTaskList"></tbody></table>
     <table><tbody id="taskList"></tbody></table>
+    <div id="taskSummary"></div>
+    <div id="taskPagination"></div>
+    <select id="sortFilter"><option value="newest">Latest</option><option value="all">All</option></select>
+    ${taskForm}
     <div id="taskDetailsDialog" hidden>
       <h2 id="taskDetailsTitle"></h2>
       <p id="taskDetailsMessage"></p>
@@ -140,7 +170,7 @@ async function loadMainDashboard(
       </div>
     </section>
   `, { url: "http://localhost/install" });
-  const permissions = { "dashboard.view": true, "jobs.view": true };
+  const permissions = { "dashboard.view": true, "jobs.view": true, ...options.permissions };
   const taskStore = {
     getPermissions: async () => permissions,
     getAll: async () => {
@@ -154,7 +184,7 @@ async function loadMainDashboard(
     getCurrentUser: () => ({ id: "current-user", firstName: "Test", lastName: "User", role }),
   };
   const appShell = { mount: async () => undefined, showError: () => undefined };
-  const context = {
+  const context: Record<string, unknown> = {
     window: dom.window,
     document: dom.window.document,
     NodeFilter: dom.window.NodeFilter,
@@ -163,7 +193,20 @@ async function loadMainDashboard(
     TaskStore: taskStore,
     AppDialogs: { alert: () => undefined },
     SiteUpdates: { getAll: async () => ({ unreadCount: 0, updates: [] }) },
+    URLSearchParams,
   };
+  if (options.timezoneBoundary) {
+    const LocalDate = class extends Date {
+      constructor(value?: string | number) {
+        super(value === undefined ? Date.parse("2025-12-31T17:00:00.000Z") : value);
+      }
+
+      getFullYear() { return 2026; }
+      getMonth() { return 0; }
+      getDate() { return 1; }
+    };
+    context.Date = LocalDate;
+  }
 
   runInNewContext(dashboardSource, { window: dom.window });
   runInNewContext(taskDetailsSource, {
@@ -287,14 +330,15 @@ describe("job filtering and permissions", () => {
       .map(header => header.textContent?.trim());
     expect(headers).toEqual([
       "เลขที่งาน (SO Number)",
+      "ชื่อลูกค้า (Customer Name)",
       "วันที่สร้าง (Created Date)",
-      "จัดส่ง (Delivery Date)",
-      "สถานะ (Status)",
+      "วันที่จัดส่ง (Delivery Date)",
     ]);
 
     const dom = await loadMainDashboard([{
       id: "job-1",
       taskId: "SO-001",
+      customerName: "Example Customer",
       date: "2026-01-01",
       dueAt: "2026-01-10",
       status: "progress",
@@ -310,11 +354,13 @@ describe("job filtering and permissions", () => {
     const row = dom.window.document.querySelector<HTMLTableRowElement>("#taskList [data-task-row]");
     expect(row?.cells).toHaveLength(4);
     expect(row?.textContent).toContain("SO-001");
+    expect(row?.cells[1].textContent).toBe("Example Customer");
     expect(row?.textContent).toContain("2026-01-01");
     expect(row?.textContent).toContain("2026-01-10");
     expect(row?.textContent).not.toContain("Requester details");
     expect(row?.textContent).not.toContain("Work description");
     expect(row?.textContent).not.toContain("SN-001");
+    expect(row?.querySelector(".task-select-button, [data-select-task]")).toBeNull();
 
     row?.cells[1].click();
     expect(dom.window.document.getElementById("taskDetailsDialog")?.hidden).toBe(false);
@@ -322,6 +368,100 @@ describe("job filtering and permissions", () => {
       .toContain("Requester details");
     expect(dom.window.document.getElementById("taskDetailsContent")?.textContent)
       .toContain("SN-001");
+    dom.window.close();
+  });
+
+  it("keeps the All Jobs columns readable in the responsive table wrapper", () => {
+    expect(servicesCssSource).toMatch(/#activeTasksView \.s-table-box\s*\{\s*overflow-x:\s*auto/);
+    expect(servicesCssSource).toMatch(/\.all-jobs-table th:nth-child\(2\)[\s\S]*?width:\s*32%/);
+    expect(servicesCssSource).toMatch(/\.all-jobs-table td:nth-child\(2\)[\s\S]*?overflow-wrap:\s*anywhere/);
+    expect(servicesCssSource).toContain("@media (max-width: 640px)");
+    expect(servicesCssSource).toContain(".s-tools #toggleTaskSelection");
+    expect(servicesCssSource).toMatch(/#toggleTaskSelection\s*\{\s*min-height:\s*44px/);
+  });
+
+  it("shows a dash for missing Customer Names and keeps Bulk selection without per-row circles", async () => {
+    const dom = await loadMainDashboard([{
+      id: "job-1",
+      taskId: "SO-001",
+      customerName: "",
+      date: "2026-01-01",
+      dueAt: "2026-01-10",
+      status: "waiting",
+    }], "admin", {
+      permissions: { "tasks.edit": true, "tasks.delete": true },
+    });
+    const document = dom.window.document;
+    const row = document.querySelector<HTMLTableRowElement>("#taskList [data-task-row]");
+    const selectionModeButton = document.getElementById("toggleTaskSelection");
+    const selectionActions = document.getElementById("selectionActions");
+
+    expect(row?.cells[1].textContent).toBe("-");
+    expect(row?.querySelector(".task-select-button, [data-select-task]")).toBeNull();
+    expect(selectionModeButton?.hidden).toBe(false);
+    selectionModeButton?.click();
+    expect(selectionModeButton?.getAttribute("aria-pressed")).toBe("true");
+    const selectableRow = document.querySelector<HTMLTableRowElement>("#taskList [data-task-row]");
+    selectableRow?.cells[1].click();
+    await new Promise(resolve => setTimeout(resolve, 0));
+    expect(document.getElementById("selectedTaskCount")?.textContent).toBe("1");
+    expect(document.querySelector("#taskList [data-view-task]")?.getAttribute("aria-pressed")).toBe("true");
+    expect(document.querySelector("#taskList [data-task-row]")?.classList.contains("is-selected")).toBe(true);
+    expect(document.getElementById("selectedTaskCount")?.textContent).toBe("1");
+    expect(selectionActions?.hidden).toBe(false);
+    expect(document.getElementById("taskDetailsDialog")?.hidden).toBe(true);
+
+    selectionModeButton?.click();
+    await new Promise(resolve => setTimeout(resolve, 0));
+    expect(document.querySelector("#taskList [data-task-row]")?.classList.contains("is-selected")).toBe(false);
+    expect(selectionActions?.hidden).toBe(true);
+    dom.window.close();
+  });
+
+  it("retains local-calendar date defaults across a UTC day boundary and follows date changes", async () => {
+    const dom = await loadMainDashboard([], "admin", {
+      includeTaskForm: true,
+      timezoneBoundary: true,
+      permissions: { "tasks.create": true },
+    });
+    const document = dom.window.document;
+    const createdDate = document.querySelector<HTMLInputElement>("#date");
+    const deliveryDate = document.querySelector<HTMLInputElement>("#dueAt");
+
+    expect(createdDate?.value).toBe("2026-01-01");
+    expect(deliveryDate?.value).toBe("2026-01-01");
+    expect(deliveryDate?.min).toBe("2026-01-01");
+
+    if (!createdDate || !deliveryDate) throw new Error("SO date inputs were not created");
+    createdDate.value = "2026-01-03";
+    createdDate.dispatchEvent(new dom.window.Event("change", { bubbles: true }));
+    expect(deliveryDate.value).toBe("2026-01-03");
+
+    deliveryDate.value = "2026-01-05";
+    deliveryDate.dispatchEvent(new dom.window.Event("input", { bubbles: true }));
+    createdDate.value = "2026-01-04";
+    createdDate.dispatchEvent(new dom.window.Event("change", { bubbles: true }));
+    expect(deliveryDate.value).toBe("2026-01-05");
+    dom.window.close();
+  });
+
+  it("keeps local SO pagination working with the updated row layout", async () => {
+    const dom = await loadMainDashboard(Array.from({ length: 11 }, (_, index) => ({
+      id: `job-${index + 1}`,
+      taskId: `SO-${String(index + 1).padStart(3, "0")}`,
+      customerName: `Customer ${index + 1}`,
+      date: `2026-01-${String(index + 1).padStart(2, "0")}`,
+      dueAt: `2026-02-${String(index + 1).padStart(2, "0")}`,
+      status: "waiting",
+    })));
+    const document = dom.window.document;
+
+    expect(document.querySelectorAll("#taskList [data-task-row]")).toHaveLength(10);
+    document.querySelector<HTMLButtonElement>('#taskPagination [data-task-page="2"]')?.click();
+    await new Promise(resolve => setTimeout(resolve, 0));
+    expect(document.querySelectorAll("#taskList [data-task-row]")).toHaveLength(1);
+    expect(document.querySelector("#taskList [data-task-row]")?.textContent).toContain("SO-001");
+    dom.window.close();
   });
 
   it.each(["admin", "store", "user", "head_technician", "technician", "intern"])(
@@ -676,7 +816,7 @@ describe("job filtering and permissions", () => {
           }),
         },
         AppAuth: {
-          getCurrentUser: () => ({ firstName: "Test", lastName: "User", role: "admin" }),
+          getCurrentUser: () => ({ firstName: "Admin", lastName: "", role: "admin" }),
         },
       },
     };
@@ -695,7 +835,9 @@ describe("job filtering and permissions", () => {
     expect(document.querySelector("#appShellTitle")?.textContent).toBe("งานทั้งหมด");
     const account = document.querySelector(".app-shell-account");
     const role = account?.querySelector("small");
-    expect(account?.querySelector("strong")?.textContent).toBe("Test User");
+    expect(account?.querySelector("strong")?.textContent).toBe("Admin");
+    expect(account?.querySelector("strong")?.getAttribute("translate")).toBe("no");
+    expect(account?.querySelector("strong")?.classList.contains("notranslate")).toBe(true);
     expect(account?.querySelector("img")?.getAttribute("src")).toBe("/images/blank-profile.PNG");
     expect(account?.querySelector(".app-shell-avatar-fallback")).toBeNull();
     expect(role?.textContent).toBe("Admin");

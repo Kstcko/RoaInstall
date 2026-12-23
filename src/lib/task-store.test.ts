@@ -24,6 +24,26 @@ describe("TaskStore Trash loading", () => {
   });
 });
 
+describe("TaskStore SO number suggestion", () => {
+  it("requests and validates the server-generated SO number", async () => {
+    const calls: string[] = [];
+    const tasks = vi.fn(async (action: string) => {
+      calls.push(action);
+      const result = action === "permissions"
+        ? { permissions: { "tasks.create": true } }
+        : { jobNumber: "SO69-001" };
+      return { ok: true, json: async () => result };
+    });
+    const context = { AppApi: { tasks } };
+    runInNewContext(taskStoreSource, context);
+
+    const number = await runInNewContext("TaskStore.getNextJobNumber()", context);
+
+    expect(number).toBe("SO69-001");
+    expect(calls).toEqual(["permissions", "nextNumber"]);
+  });
+});
+
 describe("TaskStore assignment payloads", () => {
   const task = {
     id: "job-1",
@@ -140,6 +160,9 @@ describe("TaskStore Progress write access", () => {
   const progressPermissions = {
     "progress.create": true,
     "progress.update": true,
+    "progress.delete": true,
+    "progress.restore": true,
+    "progress.change_status": true,
     "tasks.change_status": true,
   };
 
@@ -176,9 +199,72 @@ describe("TaskStore Progress write access", () => {
       context,
     )).toBe(true);
     expect(runInNewContext(
+      "TaskStore.canManageItem(assignedItem, 'progress.delete', { id: 'tech-main', role: 'technician' })",
+      context,
+    )).toBe(true);
+    expect(runInNewContext(
+      "TaskStore.canManageItem(assignedItem, 'progress.restore', { id: 'tech-main', role: 'technician' })",
+      context,
+    )).toBe(true);
+    expect(runInNewContext(
+      "TaskStore.canManageItem(assignedItem, 'progress.change_status', { id: 'tech-main', role: 'technician' })",
+      context,
+    )).toBe(true);
+    expect(runInNewContext(
       "TaskStore.canManageItem(assignedItem, 'progress.create', { id: 'other-user', role: 'technician' })",
       context,
     )).toBe(false);
+  });
+
+  it("does not treat S/N status permission as Progress status permission", async () => {
+    const tasks = vi.fn(async () => ({
+      ok: true,
+      json: async () => ({ permissions: { "tasks.change_status": true } }),
+    }));
+    const context = { AppApi: { tasks }, assignedItem };
+    runInNewContext(taskStoreSource, context);
+    await runInNewContext("TaskStore.getPermissions()", context);
+
+    expect(runInNewContext(
+      "TaskStore.canManageItem(assignedItem, 'progress.change_status', { id: 'tech-main', role: 'technician' })",
+      context,
+    )).toBe(false);
+    expect(runInNewContext(
+      "TaskStore.canManageItem(assignedItem, 'tasks.change_status', { id: 'tech-main', role: 'technician' })",
+      context,
+    )).toBe(true);
+  });
+
+  it("routes Progress mutations through distinct TaskStore actions", async () => {
+    const calls: { action: string; data?: Record<string, unknown> }[] = [];
+    const tasks = vi.fn(async (action: string, data?: Record<string, unknown>) => {
+      calls.push({ action, data });
+      return {
+        ok: true,
+        json: async () => action === "permissions"
+          ? { permissions: progressPermissions }
+          : { ok: true },
+      };
+    });
+    const context = { AppApi: { tasks } };
+    runInNewContext(taskStoreSource, context);
+
+    await runInNewContext(
+      "Promise.all([TaskStore.deleteItemProgress('job-1', 'item-1', 'progress-1'), TaskStore.restoreItemProgress('job-1', 'item-1', 'progress-1'), TaskStore.updateItemProgressStatus('job-1', 'item-1', 'progress-1', 'done')])",
+      context,
+    );
+
+    expect(calls.map(({ action }) => action)).toEqual([
+      "permissions",
+      "deleteItemProgress",
+      "restoreItemProgress",
+      "updateItemProgressStatus",
+    ]);
+    expect(calls.slice(1).map(({ data }) => data)).toEqual([
+      { jobId: "job-1", itemId: "item-1", progressId: "progress-1" },
+      { jobId: "job-1", itemId: "item-1", progressId: "progress-1" },
+      { jobId: "job-1", itemId: "item-1", progressId: "progress-1", status: "done" },
+    ]);
   });
 
   it.each(["admin", "store", "intern", "user"])("hides mutation actions for %s", async (role) => {

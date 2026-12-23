@@ -6,9 +6,8 @@ import { JSDOM } from "jsdom";
 import { describe, expect, it, vi } from "vitest";
 
 const mainSource = readFileSync(new URL("../../public/js/main.js", import.meta.url), "utf8");
+const loginCss = readFileSync(new URL("../../public/css/login.css", import.meta.url), "utf8");
 const publicRoot = fileURLToPath(new URL("../../public/", import.meta.url));
-const releaseAssetVersion = "20261222-3";
-
 function findHtmlFiles(directory: string): string[] {
   return readdirSync(directory, { withFileTypes: true }).flatMap((entry) => {
     const path = join(directory, entry.name);
@@ -54,14 +53,17 @@ describe("SO form assignment fields", () => {
 describe("UI asset references", () => {
   it("uses the current version for every changed UI asset referenced by public HTML", () => {
     const changedAssets = new Map([
-      ["/css/services.css", releaseAssetVersion],
-      ["/css/staff.css", releaseAssetVersion],
-      ["/js/core/app-shell.js", releaseAssetVersion],
-      ["/js/core/dashboard.js", releaseAssetVersion],
-      ["/js/main.js", releaseAssetVersion],
-      ["/js/profile.js", releaseAssetVersion],
+      ["/css/login.css", "3"],
+      ["/css/services.css", "20261222-5"],
+      ["/css/staff.css", "20261222-3"],
+      ["/js/api-compat.js", "20261222-5"],
+      ["/js/core/app-shell.js", "20261222-4"],
+      ["/js/core/dashboard.js", "20261222-3"],
+      ["/js/main.js", "20261222-5"],
+      ["/js/profile.js", "20261222-3"],
     ]);
     const expectedPageAssets: Record<string, string[]> = {
+      "Login.html": ["/css/login.css"],
       "services.html": [
         "/css/services.css",
         "/js/core/app-shell.js",
@@ -91,14 +93,34 @@ describe("UI asset references", () => {
       if (!html) throw new Error(`Required public page ${page} was not found`);
       const references = assetReferences(html);
       for (const pathname of assets) {
+        const expectedVersion = changedAssets.get(pathname);
         expect(
           references.some((reference) =>
-            reference.pathname === pathname && reference.version === releaseAssetVersion,
+            reference.pathname === pathname && reference.version === expectedVersion,
           ),
-          `${page}: expected ${pathname} at ${releaseAssetVersion}`,
+          `${page}: expected ${pathname} at ${expectedVersion}`,
         ).toBe(true);
       }
     }
+  });
+
+  it("applies one shared, responsive input style to the Login identifier and password", () => {
+    const login = htmlPages.get("Login.html");
+    if (!login) throw new Error("Login page was not found");
+    const document = new JSDOM(login).window.document;
+    const fields = [document.querySelector("#email"), document.querySelector("#password")];
+    const inputRule = loginCss.match(/([^{}]+)\{([^{}]+)\}/g)?.find(rule =>
+      rule.includes('.a-field input[type="text"]') && rule.includes('.a-field input[type="password"]')
+    );
+
+    expect(fields.every(Boolean)).toBe(true);
+    expect(inputRule).toBeDefined();
+    expect(inputRule).toContain("min-height: 48px");
+    expect(inputRule).toContain("border-radius: 12px");
+    expect(inputRule).toContain("border: 1px solid #d0d5dd");
+    expect(loginCss).toContain(".a-field input::placeholder");
+    expect(loginCss).toContain(".a-field input:focus");
+    expect(loginCss).toContain("@media (max-width: 480px)");
   });
 
   it("preserves AppShell, Dashboard, and Main loading order without adding Main to Report", () => {
@@ -134,6 +156,19 @@ describe("Main account avatar", () => {
     expect(mainSource).not.toContain("accountImage.src =");
     expect(mainSource.indexOf("await AppShell.mount()"))
       .toBeLessThan(mainSource.indexOf("setupAccount();"));
+  });
+
+  it("translates standalone minutes without altering Admin or other account names", () => {
+    const context = { document: { addEventListener: vi.fn() } };
+    runInNewContext(mainSource, context);
+
+    expect(runInNewContext(
+      `translateUiValue("Admin and Administrator: 5 min read, 10 min", {
+        "min read": "นาทีในการอ่าน",
+        "min": "นาที"
+      })`,
+      context,
+    )).toBe("Admin and Administrator: 5 นาทีในการอ่าน, 10 นาที");
   });
 });
 

@@ -215,7 +215,7 @@ describe("validateItemAssignees", () => {
     ])).toBe(true);
   });
 
-  it("allows Intern only as Assistant and requires a valid Main assignee", () => {
+  it("allows Intern only as Assistant, with active technical Main and Assistant users", () => {
     const lockedUsers = new Map([
       ["head", {
         id: "head",
@@ -261,6 +261,8 @@ describe("validateItemAssignees", () => {
 
     expect(areValidItemAssignees(lockedUsers, [
       { mainAssigneeId: "technician", assistantAssigneeId: "intern" },
+      { mainAssigneeId: "technician", assistantAssigneeId: "head" },
+      { mainAssigneeId: "head", assistantAssigneeId: "technician" },
       { mainAssigneeId: "head", assistantAssigneeId: null },
     ])).toBe(true);
     expect(areValidItemAssignees(lockedUsers, [

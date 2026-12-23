@@ -41,3 +41,5 @@ const SiteUpdates = (() => {
     publish: ({ title, summary }) => request('publish', { title, summary })
   };
 })();
+
+if (typeof window !== 'undefined') window.SiteUpdates = SiteUpdates;

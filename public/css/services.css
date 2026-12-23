@@ -106,6 +106,10 @@
   color: #155eef;
 }
 
+#toggleTaskSelection {
+  min-height: 44px;
+}
+
 .s-table tbody tr[data-task-row] {
   cursor: pointer;
   transition: background .16s ease, box-shadow .16s ease;
@@ -119,33 +123,7 @@
   background: #eef4ff;
 }
 
-.task-select-button {
-  width: 30px;
-  height: 30px;
-  display: inline-grid;
-  place-items: center;
-  border: 1px solid #cbd5e1;
-  border-radius: 50%;
-  color: #98a2b3;
-  background: #fff;
-  font-size: 1rem;
-  transition: color .16s ease, border-color .16s ease, background .16s ease, transform .16s ease;
-}
-
-.task-select-button:hover,
-.s-table tbody tr[data-task-row]:hover .task-select-button {
-  border-color: #84adff;
-  color: #155eef;
-}
-
-.s-table tbody tr.is-selected .task-select-button {
-  border-color: #155eef;
-  color: #fff;
-  background: #155eef;
-  box-shadow: 0 3px 8px rgba(21, 94, 239, .25);
-}
-
-.task-select-button:focus-visible,
+#toggleTaskSelection:focus-visible,
 .s-clear:focus-visible,
 .s-bulk-delete:focus-visible,
 .s-bulk-edit:focus-visible {
@@ -551,22 +529,24 @@
   text-align: left;
 }
 
-#activeTasksView .s-table th:nth-child(1),
-#activeTasksView .s-table td:nth-child(1) {
+#activeTasksView .all-jobs-table th:nth-child(1),
+#activeTasksView .all-jobs-table td:nth-child(1) {
+  width: 20%;
+}
+
+#activeTasksView .all-jobs-table th:nth-child(2),
+#activeTasksView .all-jobs-table td:nth-child(2) {
   width: 32%;
+  overflow-wrap: anywhere;
 }
 
-#activeTasksView .s-table th:nth-child(2),
-#activeTasksView .s-table td:nth-child(2),
-#activeTasksView .s-table th:nth-child(3),
-#activeTasksView .s-table td:nth-child(3) {
-  width: 22%;
-  font-variant-numeric: tabular-nums;
-}
-
-#activeTasksView .s-table th:nth-child(4),
-#activeTasksView .s-table td:nth-child(4) {
+#activeTasksView .all-jobs-table th:nth-child(3),
+#activeTasksView .all-jobs-table td:nth-child(3),
+#activeTasksView .all-jobs-table th:nth-child(4),
+#activeTasksView .all-jobs-table td:nth-child(4) {
   width: 24%;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
 }
 
 #activeTasksView .s-table tbody tr:last-child td {
@@ -804,6 +784,7 @@
 @media (max-width: 640px) {
   .s-tools,
   .s-tools .s-add,
+  .s-tools #toggleTaskSelection,
   .s-tools .s-selection-actions,
   .s-tools .s-selection-actions button,
   .s-tools .s-bulk-edit,
@@ -1112,6 +1093,54 @@
   resize: vertical;
 }
 
+.s-page .s-progress-actions {
+  display: flex;
+  align-items: flex-end;
+  flex-wrap: wrap;
+  gap: .5rem;
+  margin-top: .75rem;
+}
+
+.s-page .s-progress-status-form {
+  display: flex;
+  align-items: flex-end;
+  flex-wrap: wrap;
+  gap: .5rem;
+}
+
+.s-page .s-progress-status-form label {
+  display: grid;
+  flex: 1 1 160px;
+  gap: .35rem;
+  color: #344054;
+  font-size: .8rem;
+  font-weight: 650;
+}
+
+.s-page .s-progress-status-form select,
+.s-page .s-progress-actions button {
+  min-height: 44px;
+}
+
+.s-page .s-progress-status-form select {
+  min-width: 160px;
+  padding: .55rem .65rem;
+  border: 1px solid #d0d5dd;
+  border-radius: 8px;
+  color: #101828;
+  background: #fff;
+  font: inherit;
+}
+
+.s-page .s-progress-delete {
+  color: #b42318;
+}
+
+.s-page .s-progress-actions :focus-visible {
+  outline: 2px solid #528bff;
+  outline-offset: 2px;
+}
+
 .s-page .s-item-current-status {
   margin: .25rem 0 .75rem;
   color: #344054;
@@ -1140,7 +1169,7 @@
 }
 
 .s-page .s-task-details-form {
-  width: min(100%, 760px);
+  width: min(96vw, 1100px);
   max-height: 85vh;
   overflow-y: auto;
 }

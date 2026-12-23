@@ -15,6 +15,7 @@ import {
   lockAssignmentUsersInOrder,
   saveItemAssignment,
 } from "@/lib/item-assignments";
+import { hasInstallJobCustomerNameColumn } from "@/lib/install-jobs-schema";
 
 type Context = { params: Promise<{ jobId: string }> };
 const uuidPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
@@ -31,9 +32,11 @@ export async function GET(_request: Request, context: Context) {
     await requirePermission(actor.id, "jobs.view");
     const { jobId } = await context.params;
     if (!uuidPattern.test(jobId)) return NextResponse.json({ error: "รหัสงานไม่ถูกต้อง" }, { status: 400 });
+    const hasCustomerName = await hasInstallJobCustomerNameColumn();
+    const customerNameColumn = hasCustomerName ? "j.customer_name AS customerName" : "NULL AS customerName";
     const [rows] = await getDatabase().execute(
       `SELECT j.id,j.job_number AS jobNumber,j.job_name AS jobName,
-        j.supervisor_id AS supervisorId,j.installation_assistant_name AS assistant,
+        ${customerNameColumn},j.supervisor_id AS supervisorId,j.installation_assistant_name AS assistant,
         s.display_name AS supervisor,
         j.job_created_date AS createdDate,j.delivery_date AS deliveryDate,j.status,
         j.created_at AS createdAt,j.updated_at AS updatedAt
@@ -56,7 +59,7 @@ export async function PATCH(request: Request, context: Context) {
     const { jobId } = await context.params;
     if (!uuidPattern.test(jobId)) return NextResponse.json({ error: "รหัสงานไม่ถูกต้อง" }, { status: 400 });
     const body = await readJsonObject(request);
-    const allowedFields = new Set(["jobName", "supervisorId", "assistantId", "createdDate", "deliveryDate", "items"]);
+    const allowedFields = new Set(["jobName", "customerName", "supervisorId", "assistantId", "createdDate", "deliveryDate", "items"]);
     const entries = body ? Object.entries(body) : [];
     if (!body || !entries.length || entries.some(([key]) => !allowedFields.has(key))) {
       return NextResponse.json({ error: "ข้อมูลที่ต้องการแก้ไขไม่ถูกต้อง" }, { status: 400 });
@@ -68,7 +71,7 @@ export async function PATCH(request: Request, context: Context) {
 
     const assigning = "supervisorId" in body || "assistantId" in body;
     const editingJobFields = entries.some(([key]) =>
-      ["jobName", "createdDate", "deliveryDate"].includes(key));
+      ["jobName", "customerName", "createdDate", "deliveryDate"].includes(key));
     const editingItems = "items" in body;
     const editing = editingJobFields || editingItems;
     if (!assigning && !editing) return NextResponse.json({ error: "ไม่มีข้อมูลที่ต้องการแก้ไข" }, { status: 400 });
@@ -80,6 +83,24 @@ export async function PATCH(request: Request, context: Context) {
     }
     if (editingJobFields || (editingItems && actor.role !== "head_technician")) {
       await requirePermission(actor.id, "jobs.update");
+    }
+    if (body.customerName !== undefined && body.customerName !== null && typeof body.customerName !== "string") {
+      return NextResponse.json({ error: "ชื่อลูกค้าไม่ถูกต้อง" }, { status: 400 });
+    }
+    const customerName = body.customerName === undefined || body.customerName === null
+      ? null
+      : body.customerName.trim() || null;
+    if (customerName !== null && customerName.length > 255) {
+      return NextResponse.json({ error: "ชื่อลูกค้าไม่ถูกต้อง" }, { status: 400 });
+    }
+    const hasCustomerName = "customerName" in body
+      ? await hasInstallJobCustomerNameColumn()
+      : false;
+    if (customerName && !hasCustomerName) {
+      return NextResponse.json(
+        { error: "ยังไม่สามารถบันทึกชื่อลูกค้าได้ เนื่องจาก Schema ฐานข้อมูลยังไม่พร้อม" },
+        { status: 503 },
+      );
     }
 
     const db = getDatabase();
@@ -251,10 +272,31 @@ export async function PATCH(request: Request, context: Context) {
         }
       }
 
+      const updateFields = [
+        "job_number=?",
+        "job_name=?",
+        "supervisor_id=?",
+        "installation_assistant_name=?",
+        "job_created_date=?",
+        "delivery_date=?",
+      ];
+      const updateValues: (string | null)[] = [
+        jobNumber,
+        jobName,
+        supervisorId,
+        assistantName,
+        createdDate,
+        deliveryDate,
+      ];
+      if (hasCustomerName) {
+        updateFields.push("customer_name=?");
+        updateValues.push(customerName);
+      }
+      updateFields.push("updated_by=?");
+      updateValues.push(actor.id, jobId);
       await connection.execute(
-        `UPDATE install_jobs SET job_number=?,job_name=?,supervisor_id=?,installation_assistant_name=?,
-          job_created_date=?,delivery_date=?,updated_by=? WHERE id=?`,
-        [jobNumber, jobName, supervisorId, assistantName, createdDate, deliveryDate, actor.id, jobId],
+        `UPDATE install_jobs SET ${updateFields.join(",")} WHERE id=?`,
+        updateValues,
       );
       if (normalizedItems) {
         const [existingRows] = await connection.execute(

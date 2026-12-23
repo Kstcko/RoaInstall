@@ -28,7 +28,7 @@ describe("GET /api/jobs/assignees", () => {
     mocks.getUserPermissions.mockResolvedValue(["jobs.assign_supervisor"]);
   });
 
-  it("returns Main candidates and Assistant candidates according to their separate role rules", async () => {
+  it("returns Intern only among Assistant candidates", async () => {
     mocks.execute.mockResolvedValue([[
       { id: "head-1", displayName: "Head", role: "head_technician" },
       { id: "technician-1", displayName: "Technician", role: "technician" },

@@ -23,16 +23,31 @@ async function removeActiveItemAssignments(
   connection: PoolConnection,
   userId: string,
   actorId: string,
+  removeMainAssignment: boolean,
+  removeAssistantAssignment: boolean,
 ) {
+  const conditions: string[] = [];
+  const values: string[] = [];
+  if (removeMainAssignment) {
+    conditions.push("COALESCE(ia.main_assignee_id,i.assigned_user_id)=?");
+    values.push(userId);
+  }
+  if (removeAssistantAssignment) {
+    conditions.push("ia.assistant_assignee_id=?");
+    values.push(userId);
+  }
+  if (!conditions.length) return;
+
+  const assignmentFilter = `(${conditions.join(" OR ")})`;
   const [jobRows] = await connection.execute(
     `SELECT DISTINCT j.id
      FROM install_jobs j
      JOIN install_job_items i ON i.job_id=j.id
      LEFT JOIN item_assignments ia ON ia.item_id=i.id
      WHERE j.deleted_at IS NULL AND i.deleted_at IS NULL
-       AND (COALESCE(ia.main_assignee_id,i.assigned_user_id)=? OR ia.assistant_assignee_id=?)
+       AND ${assignmentFilter}
      ORDER BY j.id`,
-    [userId, userId],
+    values,
   );
   const jobIds = [...new Set((jobRows as { id: string }[]).map((job) => job.id.toLowerCase()))].sort();
 
@@ -52,9 +67,9 @@ async function removeActiveItemAssignments(
        LEFT JOIN item_assignments ia ON ia.item_id=i.id
        JOIN install_jobs j ON j.id=i.job_id
        WHERE i.job_id=? AND i.deleted_at IS NULL AND j.deleted_at IS NULL
-         AND (COALESCE(ia.main_assignee_id,i.assigned_user_id)=? OR ia.assistant_assignee_id=?)
+         AND ${assignmentFilter}
        ORDER BY i.id FOR UPDATE`,
-      [jobId, userId, userId],
+      [jobId, ...values],
     );
     for (const item of itemRows as {
       id: string;
@@ -64,14 +79,13 @@ async function removeActiveItemAssignments(
     }[]) {
       const mainAssigneeId = item.mainAssigneeId?.toLowerCase() ?? null;
       const assistantAssigneeId = item.assistantAssigneeId?.toLowerCase() ?? null;
-      const removingMain = mainAssigneeId === userId;
-      if (!removingMain && assistantAssigneeId !== userId) continue;
+      const removingMain = removeMainAssignment && mainAssigneeId === userId;
+      const removingAssistant = removeAssistantAssignment && assistantAssigneeId === userId;
+      if (!removingMain && !removingAssistant) continue;
 
       await saveItemAssignment(connection, item.id, item.serialNumber, {
         mainAssigneeId: removingMain ? null : item.mainAssigneeId,
-        assistantAssigneeId: removingMain
-          ? null
-          : assistantAssigneeId === userId ? null : item.assistantAssigneeId,
+        assistantAssigneeId: removingMain || removingAssistant ? null : item.assistantAssigneeId,
       }, actorId);
     }
   }
@@ -223,14 +237,18 @@ export async function PATCH(request: Request, context: RouteContext) {
         }
       }
 
-      const hadAssignmentRole = isAssignableRoleCode(accountRole) ||
-        isAssignableAssistantRoleCode(accountRole);
-      const keepsAssignmentRole = isAssignableRoleCode(nextRoleCode) &&
-        isAssignableAssistantRoleCode(nextRoleCode);
-      const leavingAssignmentRole = hadAssignmentRole &&
-        (active === false || (roleCode !== undefined && !keepsAssignmentRole));
-      if (leavingAssignmentRole) {
-        await removeActiveItemAssignments(connection, userId.toLowerCase(), actor.id);
+      const removeMainAssignment = isAssignableRoleCode(accountRole) &&
+        (active === false || (roleCode !== undefined && !isAssignableRoleCode(nextRoleCode)));
+      const removeAssistantAssignment = isAssignableAssistantRoleCode(accountRole) &&
+        (active === false || (roleCode !== undefined && !isAssignableAssistantRoleCode(nextRoleCode)));
+      if (removeMainAssignment || removeAssistantAssignment) {
+        await removeActiveItemAssignments(
+          connection,
+          userId.toLowerCase(),
+          actor.id,
+          removeMainAssignment,
+          removeAssistantAssignment,
+        );
       }
 
       const currentlyActiveAdmin = account.active === 1 && !account.suspendedAt && !account.deletedAt;

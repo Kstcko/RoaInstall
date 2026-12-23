@@ -60,7 +60,10 @@ describe("GET /api/jobs/[jobId] technician visibility", () => {
     mocks.getCurrentUser.mockResolvedValue({ id: actorId, role: "technician" });
     mocks.getDatabase.mockReturnValue({ execute: mocks.execute, getConnection: mocks.getConnection });
     mocks.requirePermission.mockResolvedValue(undefined);
-    mocks.execute.mockResolvedValue([[{ id: jobId, jobNumber: "JOB-001" }], []]);
+    mocks.execute.mockImplementation(async (query: string) => {
+      if (query.includes("INFORMATION_SCHEMA.COLUMNS")) return [[], []];
+      return [[{ id: jobId, jobNumber: "JOB-001", customerName: null }], []];
+    });
   });
 
   it("returns an SO by ID without applying assignment write scope", async () => {
@@ -76,6 +79,10 @@ describe("GET /api/jobs/[jobId] technician visibility", () => {
       [jobId],
     );
     expect(mocks.execute.mock.calls[0][0]).not.toContain("scoped_assignment");
+    const jobQuery = mocks.execute.mock.calls.find(
+      ([query]) => typeof query === "string" && query.includes("WHERE j.id=?"),
+    );
+    expect(jobQuery?.[0]).toContain("NULL AS customerName");
   });
 });
 
@@ -160,6 +167,42 @@ describe("PATCH /api/jobs/[jobId] UUID normalization", () => {
       ([query]) => typeof query === "string" && query.includes("UPDATE install_jobs SET job_number=?"),
     );
     expect(updateCall?.[1]?.[0]).toBe("JOB-001");
+  });
+
+  it("keeps customer data writes unavailable but legacy job updates working without the optional column", async () => {
+    mocks.execute.mockResolvedValue([[], []]);
+    const { PATCH } = await import("@/app/api/jobs/[jobId]/route");
+
+    const unavailable = await PATCH(createRequest({ customerName: "Example Customer" }), {
+      params: Promise.resolve({ jobId }),
+    });
+    expect(unavailable.status).toBe(503);
+    expect(mocks.getConnection).not.toHaveBeenCalled();
+
+    const legacyUpdate = await PATCH(createRequest({ jobName: "Legacy update", customerName: null }), {
+      params: Promise.resolve({ jobId }),
+    });
+    expect(legacyUpdate.status).toBe(200);
+    const updateCall = mocks.connection.execute.mock.calls.find(
+      ([query]) => typeof query === "string" && query.includes("UPDATE install_jobs SET"),
+    );
+    expect(updateCall?.[0]).not.toContain("customer_name");
+  });
+
+  it("updates Customer Name when the optional database column exists", async () => {
+    mocks.execute.mockResolvedValue([[{ COLUMN_NAME: "customer_name" }], []]);
+    const { PATCH } = await import("@/app/api/jobs/[jobId]/route");
+
+    const response = await PATCH(createRequest({ customerName: "Example Customer" }), {
+      params: Promise.resolve({ jobId }),
+    });
+
+    expect(response.status).toBe(200);
+    const updateCall = mocks.connection.execute.mock.calls.find(
+      ([query]) => typeof query === "string" && query.includes("UPDATE install_jobs SET"),
+    );
+    expect(updateCall?.[0]).toContain("customer_name=?");
+    expect(updateCall?.[1]).toContain("Example Customer");
   });
 
   it.each(["admin", "store"])("%s can update SO details when the supplied Supervisor matches the stored value", async (role) => {

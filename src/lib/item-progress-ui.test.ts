@@ -22,6 +22,9 @@ function createHarness({
   permissions = {
     "progress.create": true,
     "progress.update": true,
+    "progress.delete": true,
+    "progress.restore": true,
+    "progress.change_status": true,
     "tasks.change_status": true,
   },
   progress = [progressRecord],
@@ -35,7 +38,14 @@ function createHarness({
   itemStatus?: string;
   permissions?: Record<string, boolean>;
   progress?: typeof progressRecord[];
-  history?: { action: string; taskNameSnapshot: string }[];
+  history?: {
+    id?: string;
+    progressId?: string;
+    action: string;
+    taskNameSnapshot: string;
+    serialNumberSnapshot?: string;
+    createdAt?: string;
+  }[];
   onItemStatusUpdated?: ReturnType<typeof vi.fn>;
 } = {}) {
   const dom = new JSDOM(`
@@ -66,6 +76,9 @@ function createHarness({
     getItemProgressHistory: vi.fn(async () => history),
     createItemProgress: vi.fn(async () => ({ progress: { id: "progress-new" } })),
     updateItemProgress: vi.fn(async () => ({ ok: true })),
+    deleteItemProgress: vi.fn(async () => ({ ok: true })),
+    restoreItemProgress: vi.fn(async () => ({ ok: true })),
+    updateItemProgressStatus: vi.fn(async () => ({ ok: true })),
     updateItemStatus: vi.fn(async () => ({ ok: true })),
     canManageItem: vi.fn((_, permission, user) => {
       if (!permissions[permission] || !["head_technician", "technician"].includes(user?.role)) return false;
@@ -73,6 +86,8 @@ function createHarness({
       return [item.assignedUserId, item.assistantUserId].some(id => id === user.id);
     }),
   };
+  const confirm = vi.fn(() => true);
+  dom.window.confirm = confirm;
   const context = {
     document: dom.window.document,
     window: dom.window,
@@ -83,7 +98,7 @@ function createHarness({
   runInNewContext(uiSource, context);
   dom.window.ItemProgressUI.setup({ onItemStatusUpdated });
 
-  return { dom, store, onItemStatusUpdated };
+  return { dom, store, onItemStatusUpdated, confirm };
 }
 
 async function settle() {
@@ -188,6 +203,108 @@ describe("Item Progress UI", () => {
     expect(dom.window.document.querySelector(".s-item-current-status")?.textContent).toContain("กำลังดำเนินการ");
   });
 
+  it("changes Progress status only with progress.change_status permission", async () => {
+    const { dom, store } = createHarness({
+      role: "technician",
+      permissions: { "progress.change_status": true, "tasks.change_status": false },
+    });
+    click(dom, "[data-item-progress]");
+    await settle();
+
+    expect(dom.window.document.querySelector("[data-progress-status-form]")).not.toBeNull();
+    expect(dom.window.document.querySelector("[data-item-status-form]")).toBeNull();
+    const form = dom.window.document.querySelector("[data-progress-status-form]") as HTMLFormElement;
+    field(form, "status").value = "done";
+    submit(dom, form);
+    await settle();
+
+    expect(store.updateItemProgressStatus).toHaveBeenCalledWith(
+      "job-1", "item-1", "progress-1", "done",
+    );
+    expect(store.updateItemStatus).not.toHaveBeenCalled();
+  });
+
+  it("confirms Progress deletion and offers Restore for a soft-deleted history entry", async () => {
+    const trashedEntry = {
+      id: "log-trashed",
+      progressId: "progress-1",
+      action: "trashed",
+      taskNameSnapshot: "Install OS",
+      serialNumberSnapshot: "SN-001",
+      createdAt: "2026-01-01T01:00:00.000Z",
+    };
+    const { dom, store, confirm } = createHarness({
+      role: "head_technician",
+      progress: [progressRecord],
+      history: [{ action: "created", taskNameSnapshot: "Install OS" }],
+    });
+    store.getItemProgress
+      .mockResolvedValueOnce([progressRecord])
+      .mockResolvedValueOnce([]);
+    store.getItemProgressHistory
+      .mockResolvedValueOnce([{ action: "created", taskNameSnapshot: "Install OS" }])
+      .mockResolvedValueOnce([trashedEntry]);
+    click(dom, "[data-item-progress]");
+    await settle();
+    click(dom, "[data-delete-progress]");
+    await settle();
+
+    expect(confirm).toHaveBeenCalledOnce();
+    expect(store.deleteItemProgress).toHaveBeenCalledWith("job-1", "item-1", "progress-1");
+    expect(dom.window.document.querySelector("[data-progress-row]")).toBeNull();
+    expect(dom.window.document.querySelector("[data-restore-progress]")).not.toBeNull();
+  });
+
+  it("restores Progress and refreshes the active list", async () => {
+    const trashedEntry = {
+      id: "log-trashed",
+      progressId: "progress-1",
+      action: "trashed",
+      taskNameSnapshot: "Install OS",
+      serialNumberSnapshot: "SN-001",
+      createdAt: "2026-01-01T01:00:00.000Z",
+    };
+    const restoredEntry = { ...trashedEntry, id: "log-restored", action: "restored" };
+    const { dom, store } = createHarness({
+      role: "head_technician",
+      progress: [],
+      history: [trashedEntry],
+    });
+    store.getItemProgress
+      .mockResolvedValueOnce([])
+      .mockResolvedValueOnce([progressRecord]);
+    store.getItemProgressHistory
+      .mockResolvedValueOnce([trashedEntry])
+      .mockResolvedValueOnce([restoredEntry, trashedEntry]);
+    click(dom, "[data-item-progress]");
+    await settle();
+
+    click(dom, "[data-restore-progress]");
+    await settle();
+
+    expect(store.restoreItemProgress).toHaveBeenCalledWith("job-1", "item-1", "progress-1");
+    expect(dom.window.document.querySelector("[data-progress-row]")).not.toBeNull();
+    expect(dom.window.document.querySelector("[data-restore-progress]")).toBeNull();
+    expect(dom.window.document.getElementById("itemProgressMessage")?.textContent)
+      .toBe("กู้คืน Progress สำเร็จ");
+  });
+
+  it("refreshes Progress after a stale delete response and shows the API error", async () => {
+    const { dom, store } = createHarness({ role: "head_technician" });
+    store.deleteItemProgress.mockRejectedValue(Object.assign(new Error("Progress เปลี่ยนแปลงแล้ว"), {
+      status: 409,
+    }));
+    click(dom, "[data-item-progress]");
+    await settle();
+    click(dom, "[data-delete-progress]");
+    await settle();
+
+    expect(store.getItemProgress).toHaveBeenCalledTimes(2);
+    expect(dom.window.document.getElementById("itemProgressMessage")?.textContent)
+      .toBe("Progress เปลี่ยนแปลงแล้ว");
+    expect(dom.window.document.getElementById("itemProgressMessage")?.getAttribute("role")).toBe("alert");
+  });
+
   it("requires reauthentication when an assigned Technician marks the S/N done", async () => {
     const { dom, store } = createHarness({ role: "technician", itemStatus: "progress" });
     click(dom, "[data-item-progress]");
@@ -220,6 +337,9 @@ describe("Item Progress UI", () => {
     expect(dom.window.document.getElementById("createItemProgressForm")?.hidden).toBe(true);
     expect(dom.window.document.querySelector("[data-edit-progress]")).toBeNull();
     expect(dom.window.document.querySelector("[data-item-status-form]")).toBeNull();
+    expect(dom.window.document.querySelector("[data-progress-status-form]")).toBeNull();
+    expect(dom.window.document.querySelector("[data-delete-progress]")).toBeNull();
+    expect(dom.window.document.querySelector("[data-restore-progress]")).toBeNull();
     expect(store.canManageItem).toHaveBeenCalled();
   });
 

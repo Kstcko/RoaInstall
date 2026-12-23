@@ -89,9 +89,11 @@ const ItemProgressUI = (() => {
     const renderProgress = progress => {
       const currentUser = AppAuth.getCurrentUser();
       const canUpdate = TaskStore.canManageItem(activeItem.item, 'progress.update', currentUser);
+      const canChangeStatus = TaskStore.canManageItem(activeItem.item, 'progress.change_status', currentUser);
+      const canDelete = TaskStore.canManageItem(activeItem.item, 'progress.delete', currentUser);
       progressList.innerHTML = progress.length
         ? progress.map(item => `
-            <li data-progress-row>
+            <li data-progress-row data-progress-id="${escapeText(item.id)}">
               <strong>${escapeText(item.taskName || 'Progress')}</strong>
               <span>${escapeText(item.taskDescription || 'ไม่มีรายละเอียด')}</span>
               <small>${escapeText(statusNames[item.status] || item.status || 'ไม่ทราบสถานะ')} · ${escapeText(formatDate(item.updatedAt || item.createdAt) || '-')}</small>
@@ -114,18 +116,60 @@ const ItemProgressUI = (() => {
                   </div>
                 </form>
               ` : ''}
+              ${(canChangeStatus || canDelete) ? `
+                <div class="s-progress-actions">
+                  ${canChangeStatus ? `
+                    <form class="s-progress-status-form" data-progress-status-form data-progress-id="${escapeText(item.id)}">
+                      <label for="progress-status-${escapeText(item.id)}">สถานะ Progress</label>
+                      <select id="progress-status-${escapeText(item.id)}" name="status" required>
+                        ${Object.entries(statusNames).map(([status, label]) => `
+                          <option value="${status}"${item.status === status ? ' selected' : ''}>${escapeText(label)}</option>
+                        `).join('')}
+                      </select>
+                      <button class="btn light-button" type="submit">บันทึกสถานะ Progress</button>
+                    </form>
+                  ` : ''}
+                  ${canDelete ? `
+                    <button class="btn light-button s-progress-delete" type="button"
+                      data-delete-progress data-progress-id="${escapeText(item.id)}"
+                      data-progress-name="${escapeText(item.taskName || 'Progress')}">ลบ Progress</button>
+                  ` : ''}
+                </div>
+              ` : ''}
             </li>
           `).join('')
         : '<li><span>ยังไม่มีรายการ Progress</span></li>';
     };
 
-    const renderHistory = (history, serial) => {
+    const renderHistory = (history, serial, activeProgress) => {
+      const canRestore = TaskStore.canManageItem(
+        activeItem.item,
+        'progress.restore',
+        AppAuth.getCurrentUser()
+      );
+      const activeProgressIds = new Set(activeProgress.map(item => String(item.id).toLowerCase()));
+      const restoreEntryByProgressId = new Map();
+      if (canRestore) {
+        history.forEach(entry => {
+          if (entry.action !== 'trashed' || typeof entry.progressId !== 'string') return;
+          const progressId = entry.progressId.toLowerCase();
+          if (!activeProgressIds.has(progressId) && !restoreEntryByProgressId.has(progressId)) {
+            restoreEntryByProgressId.set(progressId, entry.id);
+          }
+        });
+      }
+
       historyList.innerHTML = history.length
         ? history.map(entry => `
             <li>
               <strong>${escapeText(entry.action || 'เปลี่ยนแปลง')}</strong>
               <span>${escapeText(entry.taskNameSnapshot || 'Progress')} · ${escapeText(entry.serialNumberSnapshot || serial || '-')}</span>
               <small>${escapeText(formatDate(entry.createdAt) || '-')}</small>
+              ${canRestore && typeof entry.progressId === 'string'
+                && restoreEntryByProgressId.get(entry.progressId.toLowerCase()) === entry.id ? `
+                  <button class="btn light-button" type="button" data-restore-progress
+                    data-progress-id="${escapeText(entry.progressId)}">กู้คืน Progress</button>
+                ` : ''}
             </li>
           `).join('')
         : '<li><span>ยังไม่มีประวัติ Progress</span></li>';
@@ -146,7 +190,7 @@ const ItemProgressUI = (() => {
         ]);
         if (activeItem !== currentItem || requestId !== loadRequest) return;
         renderProgress(progress);
-        renderHistory(history, serial);
+        renderHistory(history, serial, progress);
         setMessage('');
       } finally {
         if (requestId === loadRequest) {
@@ -165,9 +209,10 @@ const ItemProgressUI = (() => {
       }
     };
 
-    const submitMutation = async (form, operation, successMessage, afterSave) => {
-      if (saving || !form.reportValidity()) return;
-      const submitButton = form.querySelector('[type="submit"]');
+    const submitMutation = async (control, operation, successMessage, afterSave) => {
+      const isForm = control.tagName === 'FORM';
+      if (saving || (isForm && !control.reportValidity())) return;
+      const submitButton = isForm ? control.querySelector('[type="submit"]') : control;
       if (!submitButton) return;
       saving = true;
       submitButton.disabled = true;
@@ -177,7 +222,15 @@ const ItemProgressUI = (() => {
         if (afterSave) await afterSave();
         await reloadAfterSave(successMessage);
       } catch (error) {
-        setMessage(getErrorMessage(error, 'บันทึกข้อมูลไม่สำเร็จ'), true);
+        let errorMessage = getErrorMessage(error, 'บันทึกข้อมูลไม่สำเร็จ');
+        if (error && (error.status === 404 || error.status === 409)) {
+          try {
+            await loadData();
+          } catch (refreshError) {
+            errorMessage += ` และโหลดข้อมูลล่าสุดไม่สำเร็จ: ${getErrorMessage(refreshError, 'กรุณาลองใหม่')}`;
+          }
+        }
+        setMessage(errorMessage, true);
       } finally {
         saving = false;
         submitButton.disabled = false;
@@ -212,6 +265,37 @@ const ItemProgressUI = (() => {
         const form = row?.querySelector('[data-edit-progress-form]');
         if (form) form.hidden = true;
         row?.querySelector('[data-edit-progress]')?.removeAttribute('hidden');
+      }
+      const deleteButton = event.target.closest('[data-delete-progress]');
+      if (deleteButton) {
+        if (saving) return;
+        const progressName = deleteButton.dataset.progressName || 'Progress';
+        if (!window.confirm(`ยืนยันลบ Progress "${progressName}" หรือไม่?`)) return;
+        void submitMutation(
+          deleteButton,
+          () => TaskStore.deleteItemProgress(
+            activeItem.jobId,
+            activeItem.itemId,
+            deleteButton.dataset.progressId
+          ),
+          'ลบ Progress สำเร็จ',
+          () => progressList.focus()
+        );
+        return;
+      }
+      const restoreButton = event.target.closest('[data-restore-progress]');
+      if (restoreButton) {
+        if (saving) return;
+        void submitMutation(
+          restoreButton,
+          () => TaskStore.restoreItemProgress(
+            activeItem.jobId,
+            activeItem.itemId,
+            restoreButton.dataset.progressId
+          ),
+          'กู้คืน Progress สำเร็จ',
+          () => progressList.focus()
+        );
       }
     });
     document.addEventListener('keydown', event => {
@@ -261,6 +345,21 @@ const ItemProgressUI = (() => {
             editForm.elements.taskDescription.value
           ),
           'แก้ไข Progress สำเร็จ'
+        );
+        return;
+      }
+
+      if (form.matches('[data-progress-status-form]')) {
+        void submitMutation(
+          form,
+          () => TaskStore.updateItemProgressStatus(
+            activeItem.jobId,
+            activeItem.itemId,
+            form.dataset.progressId,
+            form.elements.status.value
+          ),
+          'เปลี่ยนสถานะ Progress สำเร็จ',
+          () => progressList.focus()
         );
         return;
       }

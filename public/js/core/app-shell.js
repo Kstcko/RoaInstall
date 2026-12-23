@@ -183,6 +183,8 @@
     userLink.href = '/profile';
     const accountDetails = document.createElement('span');
     const accountName = document.createElement('strong');
+    accountName.className = 'notranslate';
+    accountName.setAttribute('translate', 'no');
     accountName.textContent = `${user?.firstName || ''} ${user?.lastName || ''}`.trim() || 'ผู้ใช้งาน';
     const avatar = document.createElement('img');
     avatar.alt = '';
