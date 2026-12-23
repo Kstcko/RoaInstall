@@ -6,6 +6,10 @@ import { describe, expect, it } from "vitest";
 type DashboardApi = {
   getNavigation: (role: string, permissions: Record<string, boolean>) => Record<string, boolean>;
   applyPageMode: (document: Document, pathname: string) => string;
+  getDashboardTasks: (
+    tasks: Record<string, unknown>[],
+    user: { id: string; role: string },
+  ) => Record<string, unknown>[] | null;
   getStatusOptions: (status: unknown) => string;
   matchesTaskFilter: (
     task: Record<string, unknown>,
@@ -752,8 +756,8 @@ describe("job filtering and permissions", () => {
     const shell = createAppShell();
 
     expect(shell.getNavigation({
-      "dashboard.view": true,
       "jobs.view": true,
+      "dashboard.view": false,
       "users.manage": false,
     }).map(({ key, path }) => [key, path])).toEqual([
       ["dashboard", "/install"],
@@ -763,6 +767,8 @@ describe("job filtering and permissions", () => {
     expect(appShellSource).toContain("report: { title: 'รายงาน', path: '/report' }");
     expect(appShellSource).toContain("pathname === '/report' || pathname === '/Report.html'");
     expect(shell.getNavigation({}).map(({ key }) => key)).toEqual(["profile"]);
+    expect(shell.getNavigation({ "dashboard.view": true }).map(({ key }) => key))
+      .not.toContain("dashboard");
     expect(shell.getNavigation({ "users.manage": true }).map(({ key }) => key))
       .toEqual(["staff", "profile"]);
     expect(shell.getRoleLabel("admin")).toBe("Admin");
@@ -795,7 +801,7 @@ describe("job filtering and permissions", () => {
     const restrictedAction = dom.window.document.createElement("a");
     restrictedAction.dataset.appPermission = "users.manage";
     dom.window.document.body.append(restrictedAction);
-    const permissions = { "dashboard.view": true, "jobs.view": true, "users.manage": false };
+    const permissions = { "dashboard.view": false, "jobs.view": true, "users.manage": false };
     const context: {
       document: Document;
       window: {
@@ -880,5 +886,39 @@ describe("job filtering and permissions", () => {
     expect([...document.querySelectorAll(".app-shell-breadcrumbs a")].map(link => link.getAttribute("href")))
       .toEqual(["/install", "/services"]);
     expect(document.querySelector(".app-shell-skip-link")?.getAttribute("href")).toBe("#appPageContent");
+  });
+
+  it("renders dashboard data using the existing role-specific SO filters", () => {
+    const dashboard = createDashboard();
+    const tasks = [
+      { id: "created", createdById: "store-user", status: "waiting", items: [] },
+      {
+        id: "unassigned",
+        createdById: "other-user",
+        status: "progress",
+        items: [{ assignedUserId: null }],
+      },
+      {
+        id: "assigned",
+        createdById: "other-user",
+        status: "done",
+        items: [{ assignedUserId: "tech-user" }],
+      },
+    ];
+
+    expect(dashboard.getDashboardTasks(tasks, { id: "store-user", role: "store" }))
+      .toEqual([tasks[0]]);
+    expect(dashboard.getDashboardTasks(tasks, { id: "head-user", role: "head_technician" }))
+      .toEqual([tasks[1]]);
+    expect(dashboard.getDashboardTasks(tasks, { id: "tech-user", role: "technician" }))
+      .toEqual([tasks[2]]);
+    expect(dashboard.getDashboardTasks(tasks, { id: "intern-user", role: "intern" }))
+      .toEqual([]);
+    expect(dashboard.getDashboardTasks(tasks, { id: "admin-user", role: "admin" }))
+      .toEqual(tasks);
+    expect(dashboard.getDashboardTasks(tasks, { id: "user-user", role: "user" }))
+      .toEqual(tasks);
+    expect(mainSource).toContain("if (!TaskStore.hasPermission('jobs.view'))");
+    expect(mainSource).not.toContain("if (!TaskStore.hasPermission('dashboard.view'))");
   });
 });

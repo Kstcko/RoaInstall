@@ -54,7 +54,7 @@
   function getNavigation(permissions) {
     const granted = permissions || {};
     return [
-      { key: 'dashboard', title: pageDefinitions.dashboard.title, path: pageDefinitions.dashboard.path, permission: 'dashboard.view' },
+      { key: 'dashboard', title: pageDefinitions.dashboard.title, path: pageDefinitions.dashboard.path, permission: 'jobs.view' },
       { key: 'jobs', title: pageDefinitions.jobs.title, path: pageDefinitions.jobs.path, permission: 'jobs.view' },
       { key: 'staff', title: pageDefinitions.staff.title, path: pageDefinitions.staff.path, permission: 'users.manage' },
       { key: 'profile', title: pageDefinitions.profile.title, path: pageDefinitions.profile.path }
@@ -78,7 +78,7 @@
   function getBreadcrumbs(page, permissions) {
     const crumbs = [];
     if (page === 'jobs' || page === 'work' || page === 'report' || page === 'staff' || page === 'profile') {
-      if (permissions['dashboard.view']) crumbs.push({ title: 'Dashboard', path: '/install' });
+      if (permissions['jobs.view']) crumbs.push({ title: 'Dashboard', path: '/install' });
     }
     if (page === 'work' && permissions['jobs.view']) {
       crumbs.push({ title: 'งานทั้งหมด', path: '/services' });

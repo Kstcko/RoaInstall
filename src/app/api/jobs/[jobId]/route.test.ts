@@ -152,6 +152,29 @@ describe("PATCH /api/jobs/[jobId] UUID normalization", () => {
     },
   );
 
+  it.each(["store", "user", "head_technician", "technician", "intern"])(
+    "rejects direct SO edits for %s when the caller only has jobs.view",
+    async (role) => {
+      mocks.getCurrentUser.mockResolvedValue({ id: actorId, role });
+      mocks.requirePermission.mockImplementation(async (_userId: string, permission: string) => {
+        if (permission !== "jobs.view") throw new Error("FORBIDDEN");
+      });
+      const { PATCH } = await import("@/app/api/jobs/[jobId]/route");
+
+      const response = await PATCH(createRequest({ jobName: "Changed SO" }), {
+        params: Promise.resolve({ jobId }),
+      });
+
+      expect(response.status).toBe(403);
+      if (role === "head_technician" || role === "technician") {
+        expect(mocks.requirePermission).not.toHaveBeenCalledWith(actorId, "jobs.update");
+      } else {
+        expect(mocks.requirePermission).toHaveBeenCalledWith(actorId, "jobs.update");
+      }
+      expect(mocks.getConnection).not.toHaveBeenCalled();
+    },
+  );
+
   it.each(["admin", "store"])("%s retains SO field update access", async (role) => {
     mocks.getCurrentUser.mockResolvedValue({ id: actorId, role });
     const { PATCH } = await import("@/app/api/jobs/[jobId]/route");
@@ -329,7 +352,7 @@ describe("PATCH /api/jobs/[jobId] UUID normalization", () => {
     expect(mocks.connection.commit).toHaveBeenCalledOnce();
   });
 
-  it("rejects Head Technician Supervisor changes when assignment permission is absent", async () => {
+  it("rejects direct Head Technician assignment with jobs.view alone", async () => {
     mocks.getCurrentUser.mockResolvedValue({ id: actorId, role: "head_technician" });
     mocks.requirePermission.mockRejectedValue(new Error("FORBIDDEN"));
     const { PATCH } = await import("@/app/api/jobs/[jobId]/route");
@@ -339,6 +362,7 @@ describe("PATCH /api/jobs/[jobId] UUID normalization", () => {
     });
 
     expect(response.status).toBe(403);
+    expect(mocks.requirePermission).toHaveBeenCalledWith(actorId, "jobs.assign_supervisor");
     expect(mocks.connection.rollback).toHaveBeenCalledOnce();
     expect(mocks.connection.commit).not.toHaveBeenCalled();
   });

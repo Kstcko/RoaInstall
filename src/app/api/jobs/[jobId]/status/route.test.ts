@@ -138,6 +138,18 @@ describe("PATCH /api/jobs/[jobId]/status assignment authorization", () => {
     );
   });
 
+  it("rejects a direct Head Technician SO status change with jobs.view alone", async () => {
+    mocks.getCurrentUser.mockResolvedValue({ id: actorId, role: "head_technician" });
+    mocks.requirePermission.mockRejectedValue(new Error("FORBIDDEN"));
+    const { PATCH } = await import("@/app/api/jobs/[jobId]/status/route");
+
+    const response = await PATCH(createRequest(), { params: Promise.resolve({ jobId }) });
+
+    expect(response.status).toBe(403);
+    expect(mocks.requirePermission).toHaveBeenCalledWith(actorId, "jobs.change_status");
+    expect(mocks.getConnection).not.toHaveBeenCalled();
+  });
+
   it.each(["admin", "store", "user", "technician", "intern"])(
     "denies %s from changing SO status even when permission checks are mocked as granted",
     async (role) => {

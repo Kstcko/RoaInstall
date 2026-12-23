@@ -152,6 +152,28 @@ describe("/api/jobs/[jobId]/trash authorization and transactions", () => {
     expect(mocks.connection.beginTransaction).not.toHaveBeenCalled();
   });
 
+  it.each(["store", "user", "head_technician", "technician", "intern"])(
+    "rejects direct delete and restore requests for %s with jobs.view alone",
+    async (role) => {
+      mocks.role = role;
+      mocks.execute.mockImplementation(async (query: string) => {
+        if (query.includes("SELECT r.code AS role,COALESCE(rp.allowed,0) AS allowed")) {
+          return [[{ role, allowed: 0, overrideAllowed: null }], []];
+        }
+        return [[], []];
+      });
+      const route = await import("@/app/api/jobs/[jobId]/trash/route");
+
+      const deleteResponse = await route.POST(request("POST"), { params: Promise.resolve({ jobId }) });
+      const restoreResponse = await route.PATCH(request("PATCH"), { params: Promise.resolve({ jobId }) });
+
+      expect(deleteResponse.status).toBe(403);
+      expect(restoreResponse.status).toBe(403);
+      expect(mocks.getConnection).not.toHaveBeenCalled();
+      expect(mocks.connection.beginTransaction).not.toHaveBeenCalled();
+    },
+  );
+
   it("uses the real CSRF validator before opening a transaction", async () => {
     const { POST } = await import("@/app/api/jobs/[jobId]/trash/route");
 

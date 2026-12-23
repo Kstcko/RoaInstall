@@ -92,14 +92,15 @@ document.addEventListener('DOMContentLoaded', async function () {
   const renderDashboard = tasks => {
     const chart = document.getElementById('statusChart');
     if (!chart || !dashboardApi) return;
+    const dashboardTasks = dashboardApi.getDashboardTasks(tasks, dashboardUser);
     const summarySection = document.getElementById('dashboardSummary');
     const recentTasks = document.getElementById('dashboardRecentTaskList');
-    const summary = summarySection ? dashboardApi.renderSummaryCards(summarySection, tasks) : null;
+    const summary = summarySection ? dashboardApi.renderSummaryCards(summarySection, dashboardTasks) : null;
     if (recentTasks) {
       if (!summary) {
         recentTasks.innerHTML = '<tr><td colspan="4" class="s-table-empty" role="alert">ไม่สามารถสรุปรายการ SO ได้</td></tr>';
       } else {
-        const latestTasks = dashboardApi.getRecentTasks(tasks, 5);
+        const latestTasks = dashboardApi.getRecentTasks(dashboardTasks, 5);
         recentTasks.innerHTML = latestTasks.length ? latestTasks.map(task => `
           <tr data-task-row="${escapeText(task.id)}">
             <td><button class="s-job-number" type="button" data-view-task="${escapeText(task.id)}" aria-label="เปิดรายละเอียด SO ${escapeText(task.taskId || task.id)}">${escapeText(task.taskId || task.id)}</button></td>
@@ -110,7 +111,7 @@ document.addEventListener('DOMContentLoaded', async function () {
         `).join('') : '<tr><td colspan="4" class="s-table-empty">ยังไม่มี SO</td></tr>';
       }
     }
-    dashboardApi.renderStatusChart(chart, tasks);
+    dashboardApi.renderStatusChart(chart, dashboardTasks);
     chart.setAttribute('aria-busy', 'false');
   };
 
@@ -367,7 +368,9 @@ document.addEventListener('DOMContentLoaded', async function () {
     try {
       const [result, siteUpdateResult] = await Promise.all([
         TaskStore.getNotifications(),
-        SiteUpdates.getAll()
+        TaskStore.hasPermission('dashboard.view')
+          ? SiteUpdates.getAll()
+          : Promise.resolve({ unreadCount: 0, updates: [] })
       ]);
       if (badge) {
         const unreadCount = result.unreadCount + siteUpdateResult.unreadCount;
@@ -754,10 +757,9 @@ document.addEventListener('DOMContentLoaded', async function () {
     markAllButton?.addEventListener('click', async () => {
       markAllButton.disabled = true;
       try {
-        await Promise.all([
-          TaskStore.markNotificationsRead(),
-          SiteUpdates.markAllRead()
-        ]);
+        const readActions = [TaskStore.markNotificationsRead()];
+        if (TaskStore.hasPermission('dashboard.view')) readActions.push(SiteUpdates.markAllRead());
+        await Promise.all(readActions);
         await loadNotifications();
       } catch (error) {
         showTaskError(error);
@@ -1005,8 +1007,8 @@ document.addEventListener('DOMContentLoaded', async function () {
       if (isDashboard) {
         await TaskStore.getPermissions();
         updateDashboardNavigation();
-        if (!TaskStore.hasPermission('dashboard.view')) {
-          showDashboardError('บัญชีนี้ไม่มีสิทธิ์ดู Dashboard');
+        if (!TaskStore.hasPermission('jobs.view')) {
+          showDashboardError('บัญชีนี้ไม่มีสิทธิ์ดู SO และ Dashboard');
           return;
         }
       }

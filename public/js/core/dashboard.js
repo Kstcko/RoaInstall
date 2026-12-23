@@ -61,6 +61,18 @@
     return true;
   }
 
+  function getDashboardTasks(tasks, user) {
+    if (!Array.isArray(tasks)) return null;
+    const roleFilters = {
+      store: 'created',
+      head_technician: 'unassigned',
+      technician: 'assigned',
+      intern: 'assigned'
+    };
+    const filter = roleFilters[user && user.role];
+    return filter ? tasks.filter(task => matchesTaskFilter(task, filter, user)) : [...tasks];
+  }
+
   function getStatusOptions(currentStatus) {
     const nextStatus = currentStatus === 'waiting'
       ? 'progress'
@@ -245,6 +257,7 @@
     getNavigation,
     applyPageMode,
     matchesTaskFilter,
+    getDashboardTasks,
     getStatusOptions,
     getStatusSummary,
     getRecentTasks,

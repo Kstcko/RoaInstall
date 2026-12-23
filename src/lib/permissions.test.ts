@@ -78,6 +78,24 @@ describe("resolvePermissions", () => {
     ])).toEqual([]);
   });
 
+  it.each([
+    "admin",
+    "store",
+    "user",
+    "head_technician",
+    "technician",
+    "intern",
+  ] as const)("does not add write permissions when %s receives jobs.view", (role) => {
+    const withoutView = resolvePermissions(role, []);
+    const withView = resolvePermissions(role, [
+      { role, code: "jobs.view", allowed: 1 },
+    ]);
+
+    expect(withView).toContain("jobs.view");
+    expect(withView.filter((permission) => permission !== "jobs.view"))
+      .toEqual(withoutView.filter((permission) => permission !== "jobs.view"));
+  });
+
   it("denies unknown roles both with and without existing grants", () => {
     expect(resolvePermissions("unrecognized", [])).toEqual([]);
     expect(resolvePermissions("unrecognized", [
