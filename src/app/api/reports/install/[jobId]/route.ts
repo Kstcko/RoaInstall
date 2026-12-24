@@ -49,8 +49,10 @@ export async function PATCH(request: Request, context: Context) {
   try {
     const user = await getCurrentUser();
     if (!user) return NextResponse.json({ error: "กรุณาเข้าสู่ระบบ" }, { status: 401 });
-    if (user.role !== "admin") return NextResponse.json({ error: "เฉพาะผู้ดูแลระบบยืนยันผล Microsoft Forms ได้" }, { status: 403 });
-    await requirePermission(user.id, "users.manage");
+    if (user.role !== "admin" && user.role !== "intern") {
+      return NextResponse.json({ error: "ไม่มีสิทธิ์ยืนยัน Report นี้" }, { status: 403 });
+    }
+    await requirePermission(user.id, user.role === "admin" ? "users.manage" : "jobs.view");
     const { jobId: itemId } = await context.params;
     if (!uuidPattern.test(itemId)) return NextResponse.json({ error: "รหัส S/N ไม่ถูกต้อง" }, { status: 400 });
     const body = await readJsonObject(request);
@@ -65,13 +67,29 @@ export async function PATCH(request: Request, context: Context) {
     connection = await getDatabase().getConnection();
     await connection.beginTransaction();
     const [rows] = await connection.execute(
-      "SELECT id,status FROM report_sessions WHERE item_id=? FOR UPDATE",
+      `SELECT rs.id,rs.status,i.status AS itemStatus,ia.assistant_assignee_id AS assistantAssigneeId
+       FROM report_sessions rs
+       JOIN install_job_items i ON i.id=rs.item_id
+       LEFT JOIN item_assignments ia ON ia.item_id=i.id
+       WHERE rs.item_id=? FOR UPDATE`,
       [itemId],
     );
-    const session = (rows as { id: string; status: string }[])[0];
+    const session = (rows as {
+      id: string;
+      status: string;
+      itemStatus: string;
+      assistantAssigneeId: string | null;
+    }[])[0];
     if (!session) {
       await connection.rollback();
       return NextResponse.json({ error: "ไม่พบ Report session" }, { status: 404 });
+    }
+    if (user.role === "intern" && (
+      session.itemStatus !== "done" ||
+      session.assistantAssigneeId?.toLowerCase() !== user.id.toLowerCase()
+    )) {
+      await connection.rollback();
+      return NextResponse.json({ error: "Intern ยืนยัน Report ได้เฉพาะ S/N ที่มอบหมายเป็น Assistant" }, { status: 403 });
     }
     if (session.status === "submitted") {
       await connection.rollback();

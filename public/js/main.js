@@ -672,24 +672,32 @@ document.addEventListener('DOMContentLoaded', async function () {
       errorMessage.textContent = '';
       if (!form.reportValidity()) return;
       const updates = [...rows.querySelectorAll('[data-bulk-task-id]')].map(row => {
-        const value = field => row.querySelector(`[data-bulk-field="${field}"]`).value;
-        const technicianId = canAssign ? value('technicianId') : '';
-        const assistantId = canAssign ? value('assistantId') : '';
-        const assetIdentifiers = value('assetIdentifiers').split(/\r?\n/).map(identifier => identifier.trim()).filter(Boolean);
-        return {
-          id: row.dataset.bulkTaskId,
-          taskId: tasksCache.find(task => String(task.id) === row.dataset.bulkTaskId)?.taskId || row.dataset.bulkTaskId,
-          detail: value('detail'),
-          assetIdentifier: assetIdentifiers[0] || '',
-          assetIdentifiers,
-          date: value('date'),
-          dueAt: value('dueAt'),
-          ...(canAssign ? {
-            ...(technicianId === 'legacy' || !technicianId ? {} : { technicianId }),
-            ...(assistantId === 'legacy' ? {} : { assistantId })
-          } : {}),
-        };
-      });
+  const value = field => row.querySelector(`[data-bulk-field="${field}"]`).value;
+  const existingTask = tasksCache.find(
+    task => String(task.id) === row.dataset.bulkTaskId
+  );
+  const technicianId = canAssign ? value('technicianId') : '';
+  const assistantId = canAssign ? value('assistantId') : '';
+  const assetIdentifiers = value('assetIdentifiers')
+    .split(/\r?\n/)
+    .map(identifier => identifier.trim())
+    .filter(Boolean);
+
+  return {
+    id: row.dataset.bulkTaskId,
+    taskId: existingTask?.taskId || row.dataset.bulkTaskId,
+    detail: value('detail'),
+    assetIdentifier: assetIdentifiers[0] || '',
+    assetIdentifiers,
+    items: existingTask?.items || [],
+    date: value('date'),
+    dueAt: value('dueAt'),
+    ...(canAssign ? {
+      ...(technicianId === 'legacy' || !technicianId ? {} : { technicianId }),
+      ...(assistantId === 'legacy' ? {} : { assistantId })
+    } : {}),
+  };
+});
       if (!await AppDialogs.confirm(`ยืนยันบันทึกการแก้ไข ${updates.length} งานหรือไม่? ระบบบันทึกทีละงาน หากเกิดข้อผิดพลาด งานก่อนหน้าอาจบันทึกแล้ว`, {
         title: 'ยืนยันแก้ไขหลายงาน',
         confirmText: 'เริ่มบันทึก'
@@ -1324,17 +1332,12 @@ document.addEventListener('DOMContentLoaded', async function () {
         .map(identifier => identifier.trim())
         .filter(Boolean);
       const assetIdentifiersField = document.getElementById('assetIdentifiers');
-      const duplicateSerial = new Set(assetIdentifiers.map(identifier => identifier.toLowerCase())).size !== assetIdentifiers.length;
       const invalidSerial = assetIdentifiers.some(identifier => identifier.length > 100);
       if (assetIdentifiersField) {
         assetIdentifiersField.setCustomValidity(
-          duplicateSerial
-            ? 'Serial Number ต้องไม่ซ้ำกัน'
-            : invalidSerial
-              ? 'Serial Number ต้องมีความยาวไม่เกิน 100 ตัวอักษร'
-              : ''
+          invalidSerial ? 'Serial Number ต้องมีความยาวไม่เกิน 100 ตัวอักษร' : ''
         );
-        if (duplicateSerial || invalidSerial) {
+        if (invalidSerial) {
           assetIdentifiersField.reportValidity();
           submitButton.disabled = false;
           return;

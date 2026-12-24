@@ -122,22 +122,35 @@ describe("Install Report client role behavior", () => {
     expect(report.elements.get("installReportForm")?.hidden).toBe(false);
   });
 
-  it("keeps Eligible Items read-only and hides Report submission for Intern", async () => {
+  it("lets Intern open and confirm a Report from the existing Report page", async () => {
     const report = createReport("intern");
 
     await report.start();
 
-    expect(report.elements.get("installReportForm")?.hidden).toBe(true);
-    expect(report.elements.get("submitReport")?.disabled).toBe(true);
+    expect(report.elements.get("installReportForm")?.hidden).toBe(false);
+    expect(report.elements.get("submitReport")?.disabled).toBe(false);
     expect(report.installReports).toHaveBeenCalledWith("eligible", {});
     expect(report.installReports).toHaveBeenCalledWith("list", {});
 
     await report.elements.get("installReportForm")?.trigger("submit", { preventDefault: vi.fn() });
+    expect(report.installReports).toHaveBeenCalledWith("open", {
+      itemId: "",
+      formUrl: "",
+    });
+    expect(report.elements.get("confirmReport")?.hidden).toBe(false);
 
-    expect(report.installReports.mock.calls.some(call => call[0] === "open")).toBe(false);
+    const responseReference = report.elements.get("responseReference");
+    if (!responseReference) throw new Error("Missing response reference input");
+    responseReference.value = "response-123";
+    await report.elements.get("confirmReport")?.trigger("click");
+
+    expect(report.installReports).toHaveBeenCalledWith("confirm", {
+      itemId: "item-1",
+      responseReference: "response-123",
+    });
   });
 
-  it.each(["admin", "store", "head_technician", "technician", "user"])(
+  it.each(["admin", "store", "head_technician", "technician", "intern", "user"])(
     "keeps Report submission visible for %s",
     async role => {
       const report = createReport(role);

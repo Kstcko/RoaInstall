@@ -511,6 +511,31 @@ describe("PATCH /api/jobs/[jobId] UUID normalization", () => {
     expect(mocks.connection.commit).not.toHaveBeenCalled();
   });
 
+  it("allows multiple items with the same Serial Number when item IDs are distinct", async () => {
+    mocks.connection.execute.mockImplementation(async (query: string) => {
+      if (query.includes("SELECT job_number AS jobNumber")) return [[currentJob()], []];
+      if (query.includes("SELECT i.id,i.item_name AS itemName,i.serial_number AS serialNumber")) return [[], []];
+      if (query.includes("SELECT id,status FROM install_job_items")) return [[], []];
+      return [{ affectedRows: 1 }, []];
+    });
+
+    const { PATCH } = await import("@/app/api/jobs/[jobId]/route");
+    const response = await PATCH(createRequest({
+      items: [
+        { itemName: "Device A", serialNumber: "SN-001" },
+        { itemName: "Device B", serialNumber: "SN-001" },
+      ],
+    }), { params: Promise.resolve({ jobId }) });
+
+    expect(response.status).toBe(200);
+    const inserts = mocks.connection.execute.mock.calls.filter(([query]) =>
+      typeof query === "string" && query.includes("INSERT INTO install_job_items"),
+    );
+    expect(inserts).toHaveLength(2);
+    expect(inserts.map(([, values]) => (values as unknown[])[3])).toEqual(["SN-001", "SN-001"]);
+    expect(mocks.connection.commit).toHaveBeenCalledOnce();
+  });
+
   it("accepts an uppercase supervisor UUID matching a database UUID", async () => {
     mocks.getCurrentUser.mockResolvedValue({ id: actorId, role: "head_technician" });
 

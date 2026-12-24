@@ -70,15 +70,6 @@ export async function PATCH(request: Request, context: RouteContext) {
       return NextResponse.json({ error: "SO ที่เสร็จแล้วกู้คืนได้เฉพาะ S/N ที่เสร็จแล้ว" }, { status: 409 });
     }
 
-    const [duplicates] = await connection.execute(
-      "SELECT id FROM install_job_items WHERE serial_number=? AND id<>? LIMIT 1 FOR UPDATE",
-      [item.serialNumber, item.id],
-    );
-    if ((duplicates as { id: string }[]).length) {
-      await connection.rollback();
-      return NextResponse.json({ error: "Serial Number นี้ถูกใช้งานแล้ว จึงกู้คืนรายการไม่ได้" }, { status: 409 });
-    }
-
     const [stateRows] = await connection.execute(
       `SELECT j.status AS jobStatus,i.status AS itemStatus
        FROM install_jobs j
@@ -149,7 +140,7 @@ export async function PATCH(request: Request, context: RouteContext) {
       try { await connection.rollback(); } catch { /* The connection may already be closed. */ }
     }
     if (error && typeof error === "object" && "code" in error && error.code === "ER_DUP_ENTRY") {
-      return NextResponse.json({ error: "Serial Number นี้ถูกใช้งานแล้ว จึงกู้คืนรายการไม่ได้" }, { status: 409 });
+      return NextResponse.json({ error: "ข้อมูลรายการอุปกรณ์ซ้ำกับข้อมูลเดิม จึงกู้คืนไม่ได้" }, { status: 409 });
     }
     const status = error instanceof Error && error.message === "FORBIDDEN" ? 403 : 503;
     return NextResponse.json({ error: status === 403 ? "ไม่มีสิทธิ์กู้คืนรายการอุปกรณ์" : "กู้คืนรายการอุปกรณ์ไม่สำเร็จ" }, { status });

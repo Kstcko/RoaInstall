@@ -299,6 +299,22 @@ describe("POST /api/jobs S/N validation", () => {
     expect(mocks.connection.commit).toHaveBeenCalledOnce();
   });
 
+  it("allows the same Serial Number on multiple items in one SO", async () => {
+    const { POST } = await import("@/app/api/jobs/route");
+    const response = await POST(createRequest([
+      { itemName: "Device A", serialNumber: "SN-001" },
+      { itemName: "Device B", serialNumber: "SN-001" },
+    ]));
+
+    expect(response.status).toBe(201);
+    const itemInserts = mocks.connection.execute.mock.calls.filter(([query]) =>
+      typeof query === "string" && query.includes("INSERT INTO install_job_items"),
+    );
+    expect(itemInserts).toHaveLength(2);
+    expect(itemInserts.map(([, values]) => (values as unknown[])[3])).toEqual(["SN-001", "SN-001"]);
+    expect(mocks.connection.commit).toHaveBeenCalledOnce();
+  });
+
   it("increments the first-row sequence and returns SO69-001 then SO69-002", async () => {
     const { POST } = await import("@/app/api/jobs/route");
 
@@ -603,20 +619,14 @@ describe("POST /api/jobs S/N validation", () => {
     expect(sequenceLastNumber).toBe(0);
   });
 
-  it.each([
-    ["SO", "INSERT INTO install_jobs", "เลข SO ซ้ำกับข้อมูลเดิม"],
-    ["Serial Number", "INSERT INTO install_job_items", "Serial Number ซ้ำกับข้อมูลเดิม"],
-  ])("returns a distinct conflict for duplicate %s", async (entity, query, errorMessage) => {
-    failQuery = query;
+  it("returns a conflict for a duplicate SO number", async () => {
+    failQuery = "INSERT INTO install_jobs";
     failWithDuplicate = true;
-    const items = entity === "Serial Number"
-      ? [{ itemName: "Device A", serialNumber: "SN-001" }]
-      : [];
-    const response = await (await import("@/app/api/jobs/route")).POST(createRequest(items));
+    const response = await (await import("@/app/api/jobs/route")).POST(createRequest());
     const body = await response.json();
 
     expect(response.status).toBe(409);
-    expect(body.error).toBe(errorMessage);
+    expect(body.error).toBe("เลข SO ซ้ำกับข้อมูลเดิม");
     expect(mocks.connection.rollback).toHaveBeenCalledOnce();
   });
 

@@ -90,9 +90,6 @@ export async function PUT(request: Request, context: Context) {
     if (new Set(itemIds).size !== itemIds.length) {
       return NextResponse.json({ error: "รหัสรายการอุปกรณ์ซ้ำกัน" }, { status: 400 });
     }
-    const serials = normalizedItems.map((item) => item.serialNumber?.toLowerCase()).filter((value): value is string => Boolean(value));
-    if (new Set(serials).size !== serials.length) return NextResponse.json({ error: "Serial Number ซ้ำกันในงานเดียวกัน" }, { status: 400 });
-
     connection = await getDatabase().getConnection();
     await connection.beginTransaction();
     const assigneeIds = [...new Set(normalizedItems.flatMap((item) =>
@@ -245,7 +242,7 @@ export async function PUT(request: Request, context: Context) {
       try { await connection.rollback(); } catch { /* The connection may already be closed. */ }
     }
     if (error && typeof error === "object" && "code" in error && error.code === "ER_DUP_ENTRY") {
-      return NextResponse.json({ error: "Serial Number ซ้ำกับข้อมูลเดิม" }, { status: 409 });
+      return NextResponse.json({ error: "ข้อมูลรายการอุปกรณ์ซ้ำกับข้อมูลเดิม" }, { status: 409 });
     }
     const status = error instanceof Error && error.message === "FORBIDDEN" ? 403 : 503;
     return NextResponse.json({ error: status === 403 ? "ไม่มีสิทธิ์แก้รายการอุปกรณ์" : "บันทึกรายการอุปกรณ์ไม่สำเร็จ" }, { status });

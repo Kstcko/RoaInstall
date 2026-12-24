@@ -41,7 +41,7 @@ describe("/api/reports/install", () => {
     mocks.execute.mockReset();
   });
 
-  it("keeps the Report list scoped for Intern and returns no eligible-item expansion", async () => {
+  it("scopes the Report list for Intern to S/N assigned as Assistant", async () => {
     mocks.getCurrentUser.mockResolvedValue({ id: userId, role: "intern" });
     mocks.execute.mockResolvedValue([[{ id: "visible-report" }], []]);
     const { GET } = await import("@/app/api/reports/install/route");
@@ -51,8 +51,9 @@ describe("/api/reports/install", () => {
     expect(response.status).toBe(200);
     expect(await response.json()).toEqual({ reports: [{ id: "visible-report" }] });
     expect(mocks.execute).toHaveBeenCalledOnce();
-    expect(mocks.execute.mock.calls[0][0]).toContain("rs.submitted_by=?");
-    expect(mocks.execute.mock.calls[0][1]).toEqual([userId, userId, userId, userId]);
+    expect(mocks.execute.mock.calls[0][0]).toContain("AND ia.assistant_assignee_id=?");
+    expect(mocks.execute.mock.calls[0][0]).not.toContain("rs.submitted_by=?");
+    expect(mocks.execute.mock.calls[0][1]).toEqual([userId]);
   });
 
   it.each(["waiting", "progress", "done"])(
@@ -159,8 +160,50 @@ describe("/api/reports/install", () => {
     expect(mocks.connection.commit).toHaveBeenCalledOnce();
   });
 
-  it("keeps Intern read-only and rejects POST before opening a database connection", async () => {
+  it("allows Intern to open a Forms session only for an assigned Assistant S/N", async () => {
     mocks.getCurrentUser.mockResolvedValue({ id: userId, role: "intern" });
+    mocks.connection.execute
+      .mockResolvedValueOnce([[
+        {
+          serialNumber: "SN-001",
+          itemName: "Device",
+          jobNumber: "JOB-001",
+          supervisorId: null,
+          itemStatus: "done",
+          jobDeletedAt: null,
+          mainAssigneeId: "55555555-5555-4555-8555-555555555555",
+          assistantAssigneeId: userId,
+        },
+      ], []])
+      .mockResolvedValueOnce([[], []])
+      .mockResolvedValueOnce([{ affectedRows: 1 }, []]);
+    const { POST } = await import("@/app/api/reports/install/route");
+
+    const response = await POST(new Request("http://localhost/api/reports/install", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ itemId, formUrl }),
+    }));
+
+    expect(response.status).toBe(201);
+    expect(mocks.requirePermission).toHaveBeenCalledWith(userId, "jobs.view");
+    expect(mocks.connection.commit).toHaveBeenCalledOnce();
+  });
+
+  it("rejects Intern opening a Forms session when assigned only as Main Technician", async () => {
+    mocks.getCurrentUser.mockResolvedValue({ id: userId, role: "intern" });
+    mocks.connection.execute.mockResolvedValueOnce([[
+      {
+        serialNumber: "SN-001",
+        itemName: "Device",
+        jobNumber: "JOB-001",
+        supervisorId: null,
+        itemStatus: "done",
+        jobDeletedAt: null,
+        mainAssigneeId: userId,
+        assistantAssigneeId: null,
+      },
+    ], []]);
     const { POST } = await import("@/app/api/reports/install/route");
 
     const response = await POST(new Request("http://localhost/api/reports/install", {
@@ -170,8 +213,9 @@ describe("/api/reports/install", () => {
     }));
 
     expect(response.status).toBe(403);
-    expect(mocks.requirePermission).not.toHaveBeenCalled();
-    expect(mocks.getDatabase).not.toHaveBeenCalled();
+    expect(mocks.connection.rollback).toHaveBeenCalledOnce();
+    expect(mocks.connection.execute).toHaveBeenCalledOnce();
+    expect(mocks.connection.commit).not.toHaveBeenCalled();
   });
 
   it("rejects a user without an assignment or supervisory relationship to the S/N", async () => {

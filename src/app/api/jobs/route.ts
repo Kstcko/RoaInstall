@@ -309,7 +309,7 @@ export async function GET(request: Request) {
 }
 
 export async function POST(request: Request) {
-  let duplicateEntity: "SO" | "Serial Number" | null = null;
+  let duplicateEntity: "SO" | null = null;
   try {
     const user = await getCurrentUser();
     if (!user) return NextResponse.json({ error: "กรุณาเข้าสู่ระบบ" }, { status: 401 });
@@ -375,9 +375,6 @@ export async function POST(request: Request) {
     if (canAssign && (assistantId || requestedItemAssignment)) {
       await requirePermission(user.id, "jobs.assign_supervisor");
     }
-    const serials = validItems.map((item) => item.serialNumber?.toLowerCase()).filter((value): value is string => Boolean(value));
-    if (new Set(serials).size !== serials.length) return NextResponse.json({ error: "Serial Number ซ้ำกันในงานเดียวกัน" }, { status: 400 });
-
     const hasCustomerName = await hasInstallJobCustomerNameColumn();
     if (customerName && !hasCustomerName) {
       return NextResponse.json(
@@ -482,14 +479,12 @@ export async function POST(request: Request) {
         duplicateEntity = null;
         for (const item of validItems) {
           const itemId = randomUUID();
-          duplicateEntity = "Serial Number";
           await connection.execute(
             `INSERT INTO install_job_items
              (id,job_id,item_name,serial_number,department,assigned_user_id,created_by,updated_by)
              VALUES (?,?,?,?,?,?,?,?)`,
             [itemId, id, item.itemName, item.serialNumber, item.department, item.assignedUserId, user.id, user.id],
           );
-          duplicateEntity = null;
           if (item.assignedUserId) {
             await saveItemAssignment(connection, itemId, item.serialNumber, {
               mainAssigneeId: item.assignedUserId,
@@ -532,7 +527,7 @@ export async function POST(request: Request) {
   } catch (error) {
     if (error && typeof error === "object" && "code" in error && error.code === "ER_DUP_ENTRY") {
       return NextResponse.json(
-        { error: duplicateEntity === "SO" ? "เลข SO ซ้ำกับข้อมูลเดิม" : duplicateEntity === "Serial Number" ? "Serial Number ซ้ำกับข้อมูลเดิม" : "ข้อมูลซ้ำกับรายการเดิม" },
+        { error: duplicateEntity === "SO" ? "เลข SO ซ้ำกับข้อมูลเดิม" : "ข้อมูลซ้ำกับรายการเดิม" },
         { status: 409 },
       );
     }

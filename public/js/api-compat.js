@@ -328,28 +328,20 @@
       error.status = 400;
       throw error;
     }
-    const normalizedSerials = serials.map(serial => serial.toLowerCase());
-    if (new Set(normalizedSerials).size !== normalizedSerials.length) {
-      const error = new Error('Serial Number ซ้ำกัน กรุณาตรวจสอบข้อมูล');
-      error.status = 400;
-      throw error;
-    }
     const existingItems = Array.isArray(task.items) ? task.items : [];
     const existingBySerial = new Map();
     existingItems.forEach(item => {
       const serial = String(item.serialNumber || '').trim().toLowerCase();
-      if (serial && item.id && !existingBySerial.has(serial)) {
-        existingBySerial.set(serial, item);
+      if (serial && item.id) {
+        if (!existingBySerial.has(serial)) existingBySerial.set(serial, []);
+        existingBySerial.get(serial).push(item);
       }
     });
-    const usedItemIds = new Set();
     return serials.map(serial => {
-      const existing = existingBySerial.get(serial.toLowerCase());
+      const existing = existingBySerial.get(serial.toLowerCase())?.shift();
       const existingId = existing && existing.id ? String(existing.id) : '';
-      const reusableId = existingId && !usedItemIds.has(existingId) ? existingId : '';
-      if (reusableId) usedItemIds.add(reusableId);
       return {
-        ...(reusableId ? { id: reusableId } : {}),
+        ...(existingId ? { id: existingId } : {}),
         itemName: task.detail || (existing && existing.itemName) || 'รายการงาน',
         serialNumber: serial,
         // ใช้แผนกจริงของอุปกรณ์ ไม่ใช้ชื่อผู้ที่แจ้ง (requester) มาเป็นแผนก

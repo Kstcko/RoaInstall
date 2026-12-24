@@ -204,8 +204,10 @@ describe("PATCH /api/jobs/[jobId]/items/[itemId]/restore", () => {
     expect(mocks.connection.commit).not.toHaveBeenCalled();
   });
 
-  it("rejects a conflicting serial number without changing either item", async () => {
+  it("allows restoring an item when another item already has the same Serial Number", async () => {
+    activeItemStatuses = ["done"];
     mocks.connection.execute.mockImplementation(async (query: string) => {
+      if (query.includes("FROM install_jobs j")) return [[{ jobStatus, itemStatus }], []];
       if (query.includes("FROM install_jobs WHERE id=? FOR UPDATE")) return [[{ id: jobId, deletedAt: null }], []];
       if (query.includes("FROM install_job_items") && query.includes("deletion_batch_id")) {
         return [[{
@@ -218,6 +220,9 @@ describe("PATCH /api/jobs/[jobId]/items/[itemId]/restore", () => {
           deletionBatchId,
         }], []];
       }
+      if (query.includes("SELECT id,status FROM install_job_items")) {
+        return [activeItemStatuses.map((status, index) => ({ id: `active-${index}`, status })), []];
+      }
       if (query.startsWith("SELECT id FROM install_job_items WHERE serial_number")) return [[{ id: "another-item" }], []];
       return [{ affectedRows: 1 }, []];
     });
@@ -225,11 +230,10 @@ describe("PATCH /api/jobs/[jobId]/items/[itemId]/restore", () => {
 
     const response = await PATCH(createRequest(), { params: Promise.resolve({ jobId, itemId }) });
 
-    expect(response.status).toBe(409);
-    expect(mocks.connection.rollback).toHaveBeenCalledOnce();
-    expect(mocks.connection.commit).not.toHaveBeenCalled();
+    expect(response.status).toBe(200);
+    expect(mocks.connection.commit).toHaveBeenCalledOnce();
     expect(mocks.connection.execute).not.toHaveBeenCalledWith(
-      expect.stringContaining("UPDATE install_job_items"),
+      expect.stringContaining("WHERE serial_number=?"),
       expect.anything(),
     );
   });

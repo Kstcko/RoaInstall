@@ -650,17 +650,33 @@ describe("legacy API compatibility adapter", () => {
     });
   });
 
-  it.each([
-    ["duplicate serials", ["SN-001", "sn-001"]],
-    ["serial numbers over 100 characters", ["S".repeat(101)]],
-  ])("rejects %s before making an API request", async (_case, assetIdentifiers) => {
+  it("allows repeated Serial Numbers and preserves each existing item ID during edit", async () => {
+    const adapter = createAdapter();
+    await adapter.api.tasks("update", {
+      id: "job-1",
+      taskId: "JOB-001",
+      date: "2026-01-01",
+      dueAt: "2026-01-02",
+      assetIdentifiers: ["SN-001", "sn-001"],
+      items: [
+        { id: "item-1", itemName: "Device A", serialNumber: "SN-001", assignedUserId: "main-1" },
+        { id: "item-2", itemName: "Device B", serialNumber: "SN-001", assignedUserId: "main-2" },
+      ],
+    });
+
+    const payload = JSON.parse(String(adapter.calls[0].init?.body));
+    expect(payload.items.map((item: { id?: string }) => item.id)).toEqual(["item-1", "item-2"]);
+    expect(payload.items.map((item: { serialNumber: string }) => item.serialNumber)).toEqual(["SN-001", "sn-001"]);
+  });
+
+  it("rejects Serial Numbers over 100 characters before making an API request", async () => {
     const adapter = createAdapter();
 
     const response = await adapter.api.tasks("create", {
       taskId: "JOB-001",
       date: "2026-01-01",
       dueAt: "2026-01-02",
-      assetIdentifiers,
+      assetIdentifiers: ["S".repeat(101)],
     });
 
     expect(response.status).toBe(400);

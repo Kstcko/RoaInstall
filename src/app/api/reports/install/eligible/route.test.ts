@@ -41,18 +41,22 @@ describe("GET /api/reports/install/eligible", () => {
       expect(query).not.toContain("j.status='done'");
       expect(query).toContain("(rs.id IS NULL OR rs.status='pending')");
 
-      if (role === "admin" || role === "intern") {
+      if (role === "admin") {
         expect(query).not.toContain("j.supervisor_id=?");
         expect(values).toEqual([]);
+      } else if (role === "intern") {
+        expect(query).toContain("AND ia.assistant_assignee_id=?");
+        expect(query).not.toContain("j.supervisor_id=?");
+        expect(values).toEqual([userId]);
       } else {
         expect(query).toContain("j.supervisor_id=?");
         expect(values).toEqual([userId, userId, userId, userId]);
       }
 
       if (role === "intern") {
-        expect(query).not.toContain("rs.form_url AS formUrl");
-        expect(query).not.toContain("rs.id AS reportSessionId");
-        expect(query).not.toContain("rs.status AS reportStatus");
+        expect(query).toContain("rs.form_url AS formUrl");
+        expect(query).toContain("rs.id AS reportSessionId");
+        expect(query).toContain("rs.status AS reportStatus");
       } else {
         expect(query).toContain("rs.form_url AS formUrl");
       }

@@ -37,9 +37,13 @@ export async function GET() {
     const db = getDatabase();
     const scope = user.role === "admin"
       ? ""
-      : `AND (j.supervisor_id=? OR COALESCE(ia.main_assignee_id,i.assigned_user_id)=?
-          OR ia.assistant_assignee_id=? OR rs.submitted_by=?)`;
-    const scopeValues = user.role === "admin" ? [] : [user.id, user.id, user.id, user.id];
+      : user.role === "intern"
+        ? "AND ia.assistant_assignee_id=?"
+        : `AND (j.supervisor_id=? OR COALESCE(ia.main_assignee_id,i.assigned_user_id)=?
+            OR ia.assistant_assignee_id=? OR rs.submitted_by=?)`;
+    const scopeValues = user.role === "admin"
+      ? []
+      : user.role === "intern" ? [user.id] : [user.id, user.id, user.id, user.id];
     const [reportRows] = await db.execute(
       `SELECT rs.id,rs.item_id AS itemId,rs.form_url AS formUrl,
         rs.response_reference AS responseReference,rs.status,rs.submitted_at AS submittedAt,
@@ -64,9 +68,6 @@ export async function POST(request: Request) {
   try {
     const user = await getCurrentUser();
     if (!user) return NextResponse.json({ error: "กรุณาเข้าสู่ระบบ" }, { status: 401 });
-    if (user.role === "intern") {
-      return NextResponse.json({ error: "Intern ดูรายงานได้อย่างเดียว" }, { status: 403 });
-    }
     await requirePermission(user.id, "jobs.view");
 
     const body = await readJsonObject(request);
@@ -106,8 +107,10 @@ export async function POST(request: Request) {
       await connection.rollback();
       return NextResponse.json({ error: "ไม่พบ S/N ที่ติดตั้งเสร็จและยังอยู่ในระบบ" }, { status: 404 });
     }
-    const assigned = [item.mainAssigneeId, item.assistantAssigneeId]
-      .some((assigneeId) => assigneeId?.toLowerCase() === user.id.toLowerCase());
+    const assigned = user.role === "intern"
+      ? item.assistantAssigneeId?.toLowerCase() === user.id.toLowerCase()
+      : [item.mainAssigneeId, item.assistantAssigneeId]
+        .some((assigneeId) => assigneeId?.toLowerCase() === user.id.toLowerCase());
     const isSupervisor = user.role === "head_technician" &&
       item.supervisorId?.toLowerCase() === user.id.toLowerCase();
     if (user.role !== "admin" && !assigned && !isSupervisor) {

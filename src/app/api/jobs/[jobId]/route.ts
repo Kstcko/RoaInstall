@@ -202,11 +202,10 @@ export async function PATCH(request: Request, context: Context) {
           await connection.rollback();
           return NextResponse.json({ error: "SO ที่เสร็จแล้วต้องมี S/N ที่ใช้งานอย่างน้อยหนึ่งรายการ" }, { status: 409 });
         }
-        const serials = normalizedItems.map((item) => item.serialNumber?.toLowerCase()).filter((value): value is string => Boolean(value));
         const itemIds = normalizedItems.map((item) => item.id?.toLowerCase()).filter((value): value is string => Boolean(value));
-        if (new Set(serials).size !== serials.length || new Set(itemIds).size !== itemIds.length) {
+        if (new Set(itemIds).size !== itemIds.length) {
           await connection.rollback();
-          return NextResponse.json({ error: "Serial Number หรือรายการอุปกรณ์ซ้ำกันในงานเดียวกัน" }, { status: 400 });
+          return NextResponse.json({ error: "รหัสรายการอุปกรณ์ซ้ำกัน" }, { status: 400 });
         }
       }
 
@@ -431,7 +430,7 @@ export async function PATCH(request: Request, context: Context) {
     } catch (error) {
       await connection.rollback();
       if (error && typeof error === "object" && "code" in error && error.code === "ER_DUP_ENTRY") {
-        return NextResponse.json({ error: "เลขที่งานหรือ Serial Number ซ้ำกับข้อมูลเดิม" }, { status: 409 });
+        return NextResponse.json({ error: "เลขที่ SO หรือรหัสรายการอุปกรณ์ซ้ำกับข้อมูลเดิม" }, { status: 409 });
       }
       throw error;
     } finally {

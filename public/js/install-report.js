@@ -70,12 +70,6 @@ document.addEventListener('DOMContentLoaded', async () => {
 
   form.addEventListener('submit', async event => {
     event.preventDefault();
-    if (isIntern) {
-      message.textContent = 'Intern สามารถดูรายงานได้อย่างเดียว';
-      submitButton.disabled = true;
-      form.hidden = true;
-      return;
-    }
     message.textContent = '';
     if (!form.reportValidity()) return;
 
@@ -94,8 +88,8 @@ document.addEventListener('DOMContentLoaded', async () => {
       successMessage.textContent = `S/N ${result.serialNumber} มีสถานะ “รอตรวจสอบการส่ง” การเปิดฟอร์มไม่ใช่หลักฐานว่าส่งสำเร็จ`;
       successPanel.hidden = false;
       confirmSection.hidden = false;
-      confirmButton.hidden = !isAdmin;
-      confirmMessage.textContent = isAdmin
+      confirmButton.hidden = !isAdmin && !isIntern;
+      confirmMessage.textContent = isAdmin || isIntern
         ? 'กรอก Reference หลังตรวจสอบคำตอบใน Microsoft Forms แล้วเท่านั้น'
         : 'รอผู้ดูแลตรวจสอบและยืนยันผลหลังได้รับ Reference';
       message.textContent = popup ? '' : 'บันทึก session แล้ว แต่เบราว์เซอร์บล็อกหน้าต่างใหม่ กรุณาอนุญาต popup แล้วลองอีกครั้ง';
@@ -109,10 +103,6 @@ document.addEventListener('DOMContentLoaded', async () => {
 
   confirmButton.addEventListener('click', async () => {
     confirmMessage.textContent = '';
-    if (isIntern) {
-      confirmMessage.textContent = 'Intern สามารถดูรายงานได้อย่างเดียว';
-      return;
-    }
     const responseReference = responseReferenceInput.value.trim();
     if (!responseReference || responseReference.length > 255) {
       confirmMessage.textContent = 'กรุณาระบุ Reference ที่ตรวจสอบแล้ว';
@@ -121,7 +111,7 @@ document.addEventListener('DOMContentLoaded', async () => {
     confirmButton.disabled = true;
     try {
       await request('confirm', { itemId: activeItemId, responseReference });
-      confirmMessage.textContent = 'ผู้ดูแลยืนยัน Reference แล้ว และเปลี่ยนสถานะเป็นส่งแล้ว';
+      confirmMessage.textContent = 'ยืนยัน Reference แล้ว และเปลี่ยนสถานะเป็นส่งแล้ว';
       confirmButton.hidden = true;
       responseReferenceInput.value = '';
     } catch (error) {
@@ -145,9 +135,9 @@ document.addEventListener('DOMContentLoaded', async () => {
     items = result.items;
     isAdmin = session.user?.role === 'admin';
     isIntern = session.user?.role === 'intern';
-    form.hidden = isIntern;
+    form.hidden = false;
     successPanel.hidden = true;
-    confirmSection.hidden = isIntern;
+    confirmSection.hidden = !isAdmin && !isIntern;
     renderSessions(reportList.reports);
     taskSelect.replaceChildren(new Option('เลือกรายการ S/N ที่ติดตั้งเสร็จแล้ว', ''));
     items.forEach(item => {
@@ -160,7 +150,7 @@ document.addEventListener('DOMContentLoaded', async () => {
       items.find(item => String(item.jobId) === requestedId);
     if (requestedItem) taskSelect.value = requestedItem.id;
     taskSelect.disabled = items.length === 0;
-    submitButton.disabled = isIntern || items.length === 0;
+    submitButton.disabled = items.length === 0;
     if (!items.length) message.textContent = 'ไม่มี S/N ที่ติดตั้งเสร็จและรอจัดการ Report';
     updateSelectedItem();
   } catch (error) {

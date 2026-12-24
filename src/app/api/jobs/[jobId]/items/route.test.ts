@@ -100,6 +100,28 @@ describe("PUT /api/jobs/[jobId]/items duplicate IDs", () => {
     expect(new Set(insertedIds).size).toBe(2);
   });
 
+  it("allows multiple items with the same Serial Number", async () => {
+    mocks.connection.execute.mockImplementation(async (query: string) => {
+      if (query.includes("SELECT id,status FROM install_jobs")) return [[{ id: jobId, status: "progress" }], []];
+      if (query.includes("SELECT i.id,i.item_name AS itemName,i.serial_number AS serialNumber")) return [[], []];
+      return [[], []];
+    });
+    const { PUT } = await import("@/app/api/jobs/[jobId]/items/route");
+
+    const response = await PUT(createRequest([
+      { id: null, itemName: "Device A", serialNumber: "SN-001" },
+      { id: null, itemName: "Device B", serialNumber: "SN-001" },
+    ]), { params: Promise.resolve({ jobId }) });
+
+    expect(response.status).toBe(200);
+    const inserts = mocks.connection.execute.mock.calls.filter(([query]) =>
+      typeof query === "string" && query.includes("INSERT INTO install_job_items"),
+    );
+    expect(inserts).toHaveLength(2);
+    expect(inserts.map(([, values]) => (values as unknown[])[3])).toEqual(["SN-001", "SN-001"]);
+    expect(mocks.connection.commit).toHaveBeenCalledOnce();
+  });
+
   it("matches existing item and assignee IDs when casing differs", async () => {
     const itemId = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
 

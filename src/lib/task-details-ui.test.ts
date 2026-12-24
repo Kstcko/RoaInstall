@@ -548,22 +548,62 @@ describe("Read-only SO details UI", () => {
     },
   );
 
-  it("lets Intern open the existing Report page without adding report mutation controls", () => {
+  it("lets Intern open Report only for a completed S/N assigned as Assistant", () => {
     const { dom, taskDetailsUI } = createHarness({ role: "intern" });
     const completedTask = {
       ...task,
       status: "done",
-      items: [{ ...task.items[0], status: "done" }],
+      items: [{
+        ...task.items[0],
+        status: "done",
+        assignedUserId: "someone-else",
+        assistantUserId: "current-user",
+      }],
     };
-    const details = taskDetailsUI.renderDetails(completedTask);
+    const details = taskDetailsUI.renderDetails(
+      completedTask,
+      undefined,
+      (record, item) => taskDetailsUI.canOpenReportForm(record, item, {
+        id: "current-user",
+        role: "intern",
+      }),
+    );
+    dom.window.document.getElementById("taskDetailsContent")!.innerHTML = details;
+
+    expect(dom.window.document.querySelector("#taskDetailsContent a[href='/report?itemId=item-1']"))
+      .not.toBeNull();
+    expect(dom.window.document.querySelector("#taskDetailsContent .s-task-details-report-cell .s-report-link"))
+      .not.toBeNull();
+    expect(dom.window.document.querySelector("#taskDetailsContent a[href*='edit=']")).toBeNull();
+    expect(dom.window.document.querySelector("#taskDetailsContent form, #taskDetailsContent input"))
+      .toBeNull();
+  });
+
+  it("does not show Report links to Intern assigned only as Main Technician", () => {
+    const { dom, taskDetailsUI } = createHarness({ role: "intern" });
+    const completedTask = {
+      ...task,
+      status: "done",
+      items: [{
+        ...task.items[0],
+        status: "done",
+        assignedUserId: "current-user",
+        assistantUserId: "someone-else",
+      }],
+    };
+    const details = taskDetailsUI.renderDetails(
+      completedTask,
+      undefined,
+      (record, item) => taskDetailsUI.canOpenReportForm(record, item, {
+        id: "current-user",
+        role: "intern",
+      }),
+    );
     dom.window.document.getElementById("taskDetailsContent")!.innerHTML = details;
 
     expect(dom.window.document.querySelector("#taskDetailsContent a[href='/report?itemId=item-1']"))
       .toBeNull();
     expect(dom.window.document.querySelector("#taskDetailsContent .s-task-details-report-cell .s-report-link"))
-      .toBeNull();
-    expect(dom.window.document.querySelector("#taskDetailsContent a[href*='edit=']")).toBeNull();
-    expect(dom.window.document.querySelector("#taskDetailsContent form, #taskDetailsContent input"))
       .toBeNull();
   });
 

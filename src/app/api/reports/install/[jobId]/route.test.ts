@@ -55,4 +55,76 @@ describe("PATCH /api/reports/install/[jobId]", () => {
     );
     expect(mocks.connection.commit).toHaveBeenCalledOnce();
   });
+
+  it("allows an Intern Assistant to confirm a completed S/N Report", async () => {
+    mocks.getCurrentUser.mockResolvedValue({ id: userId, role: "intern" });
+    mocks.connection.execute
+      .mockResolvedValueOnce([[
+        {
+          id: "session-1",
+          status: "pending",
+          itemStatus: "done",
+          assistantAssigneeId: userId,
+        },
+      ], []])
+      .mockResolvedValueOnce([{ affectedRows: 1 }, []]);
+
+    const { PATCH } = await import("@/app/api/reports/install/[jobId]/route");
+    const response = await PATCH(new Request(`http://localhost/api/reports/install/${itemId}`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ responseReference: "response-123" }),
+    }), { params: Promise.resolve({ jobId: itemId }) });
+
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual({ ok: true, submitted: true });
+    expect(mocks.requirePermission).toHaveBeenCalledWith(userId, "jobs.view");
+    expect(mocks.connection.commit).toHaveBeenCalledOnce();
+  });
+
+  it("rejects an Intern who is not the assigned Assistant", async () => {
+    mocks.getCurrentUser.mockResolvedValue({ id: userId, role: "intern" });
+    mocks.connection.execute.mockResolvedValueOnce([[
+      {
+        id: "session-1",
+        status: "pending",
+        itemStatus: "done",
+        assistantAssigneeId: "55555555-5555-4555-8555-555555555555",
+      },
+    ], []]);
+
+    const { PATCH } = await import("@/app/api/reports/install/[jobId]/route");
+    const response = await PATCH(new Request(`http://localhost/api/reports/install/${itemId}`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ responseReference: "response-123" }),
+    }), { params: Promise.resolve({ jobId: itemId }) });
+
+    expect(response.status).toBe(403);
+    expect(mocks.connection.rollback).toHaveBeenCalledOnce();
+    expect(mocks.connection.commit).not.toHaveBeenCalled();
+  });
+
+  it("rejects an Intern Assistant when the S/N is no longer done", async () => {
+    mocks.getCurrentUser.mockResolvedValue({ id: userId, role: "intern" });
+    mocks.connection.execute.mockResolvedValueOnce([[
+      {
+        id: "session-1",
+        status: "pending",
+        itemStatus: "progress",
+        assistantAssigneeId: userId,
+      },
+    ], []]);
+
+    const { PATCH } = await import("@/app/api/reports/install/[jobId]/route");
+    const response = await PATCH(new Request(`http://localhost/api/reports/install/${itemId}`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ responseReference: "response-123" }),
+    }), { params: Promise.resolve({ jobId: itemId }) });
+
+    expect(response.status).toBe(403);
+    expect(mocks.connection.rollback).toHaveBeenCalledOnce();
+    expect(mocks.connection.commit).not.toHaveBeenCalled();
+  });
 });
