@@ -83,7 +83,7 @@ export async function POST(request: Request) {
     await connection.beginTransaction();
     const [items] = await connection.execute(
       `SELECT i.serial_number AS serialNumber,i.item_name AS itemName,j.job_number AS jobNumber,
-        j.supervisor_id AS supervisorId,i.status AS itemStatus,j.status AS jobStatus,
+        j.supervisor_id AS supervisorId,i.status AS itemStatus,
         j.deleted_at AS jobDeletedAt,
         COALESCE(ia.main_assignee_id,i.assigned_user_id) AS mainAssigneeId,
         ia.assistant_assignee_id AS assistantAssigneeId
@@ -98,12 +98,11 @@ export async function POST(request: Request) {
       jobNumber: string;
       supervisorId: string | null;
       itemStatus: string;
-      jobStatus: string;
       jobDeletedAt: string | null;
       mainAssigneeId: string | null;
       assistantAssigneeId: string | null;
     }[])[0];
-    if (!item || item.jobDeletedAt || item.itemStatus !== "done" || item.jobStatus !== "done") {
+    if (!item || item.jobDeletedAt || item.itemStatus !== "done") {
       await connection.rollback();
       return NextResponse.json({ error: "ไม่พบ S/N ที่ติดตั้งเสร็จและยังอยู่ในระบบ" }, { status: 404 });
     }

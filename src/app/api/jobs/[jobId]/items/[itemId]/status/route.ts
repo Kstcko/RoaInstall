@@ -6,6 +6,7 @@ import { requirePermission } from "@/lib/permissions";
 import { readJsonObject } from "@/lib/request";
 import { writeAuditLog } from "@/lib/audit";
 import { validateCsrfToken } from "@/lib/csrf";
+import { syncJobStatusFromItems } from "@/lib/job-status";
 
 type Context = { params: Promise<{ jobId: string; itemId: string }> };
 const uuidPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
@@ -64,6 +65,13 @@ export async function PATCH(request: Request, context: Context) {
         await connection.rollback();
         return NextResponse.json({ error: "ไม่พบรายการอุปกรณ์" }, { status: 404 });
       }
+      if (!item.mainAssigneeId) {
+        await connection.rollback();
+        return NextResponse.json(
+          { error: "กรุณากำหนด Main Technician ก่อนเปลี่ยนสถานะ S/N" },
+          { status: 409 },
+        );
+      }
 
       const assigned = [item.mainAssigneeId, item.assistantAssigneeId]
         .some((assigneeId) => assigneeId?.toLowerCase() === user.id.toLowerCase());
@@ -106,8 +114,9 @@ export async function PATCH(request: Request, context: Context) {
         });
       }
 
+      const jobStatus = await syncJobStatusFromItems(connection, jobId, user.id);
       await connection.commit();
-      return NextResponse.json({ ok: true, status: nextStatus });
+      return NextResponse.json({ ok: true, status: nextStatus, jobStatus });
     } catch (error) {
       await connection.rollback();
       throw error;

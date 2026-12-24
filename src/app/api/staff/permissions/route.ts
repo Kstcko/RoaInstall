@@ -99,9 +99,9 @@ export async function PATCH(request: Request) {
         await connection.rollback();
         return NextResponse.json({ error: "สิทธิ์จัดการบัญชีสงวนไว้สำหรับ Admin" }, { status: 409 });
       }
-      if (roleCode !== "head_technician" && allowedCodes.has("jobs.assign_supervisor")) {
+      if (!["head_technician", "technician"].includes(roleCode) && allowedCodes.has("jobs.assign_supervisor")) {
         await connection.rollback();
-        return NextResponse.json({ error: "สิทธิ์มอบหมายหัวหน้าช่างสงวนไว้สำหรับ Head Technician" }, { status: 409 });
+        return NextResponse.json({ error: "สิทธิ์มอบหมายช่างสงวนไว้สำหรับ Head Technician และ Technician" }, { status: 409 });
       }
       if (roleCode === "head_technician" && (!allowedCodes.has("jobs.view") || !allowedCodes.has("jobs.assign_supervisor"))) {
         await connection.rollback();

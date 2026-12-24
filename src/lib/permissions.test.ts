@@ -134,6 +134,7 @@ describe("resolvePermissions", () => {
       { role: "technician", code: "jobs.update", allowed: 1 },
       { role: "technician", code: "jobs.assign_supervisor", allowed: 1 },
     ])).toEqual([
+      "jobs.assign_supervisor",
       "progress.view",
       "progress.create",
       "progress.update",
@@ -170,6 +171,8 @@ describe("resolvePermissions", () => {
     expect(isPermissionAllowedForRole("intern", "jobs.update")).toBe(false);
     expect(isPermissionAllowedForRole("intern", "progress.restore")).toBe(false);
     expect(isPermissionAllowedForRole("technician", "jobs.change_status")).toBe(true);
+    expect(isPermissionAllowedForRole("technician", "jobs.assign_supervisor")).toBe(true);
+    expect(isPermissionAllowedForRole("admin", "jobs.assign_supervisor")).toBe(false);
     expect(isPermissionAllowedForRole("technician", "progress.delete")).toBe(true);
     expect(isPermissionAllowedForRole("technician", "progress.restore")).toBe(true);
     expect(isPermissionAllowedForRole("head_technician", "trash.view")).toBe(false);
@@ -183,6 +186,7 @@ describe("resolvePermissions", () => {
       "progress.delete", "progress.restore", "progress.change_status",
     ]);
     expect(resolvePermissions("technician", [])).toEqual([
+      "jobs.assign_supervisor",
       "progress.view", "progress.create", "progress.update",
       "progress.delete", "progress.restore", "progress.change_status", "jobs.change_status",
     ]);
@@ -225,6 +229,7 @@ describe("resolvePermissions", () => {
       { role: "technician", code: "jobs.update", allowed: 0, overrideAllowed: 1 },
       { role: "technician", code: "jobs.change_status", allowed: 0, overrideAllowed: 1 },
     ])).toEqual([
+      "jobs.assign_supervisor",
       "progress.view",
       "progress.create",
       "progress.update",
@@ -276,6 +281,9 @@ describe("resolvePermissions", () => {
       { role: "store", code: "jobs.update", allowed: 1, overrideAllowed: 1 },
       { role: "store", code: "jobs.update", allowed: 1, overrideAllowed: 0 },
     ])).toEqual([]);
+    expect(resolvePermissions("technician", [
+      { role: "technician", code: "jobs.assign_supervisor", allowed: 1, overrideAllowed: 0 },
+    ])).not.toContain("jobs.assign_supervisor");
   });
 
   it("does not allow Intern User Allow to bypass a write Hard Deny", () => {
@@ -291,19 +299,21 @@ describe("resolvePermissions", () => {
     (role) => {
       const deniedPermissions: PermissionCode[] = [
         "jobs.change_status",
-        "jobs.assign_supervisor",
+        ...(role === "admin" ? ["jobs.assign_supervisor" as const] : []),
         "progress.create",
         "progress.update",
         "progress.delete",
         "progress.restore",
         "progress.change_status",
       ];
-      const rows = deniedPermissions.map((code) => ({
-        role,
-        code,
-        allowed: 1,
-        overrideAllowed: 1,
-      }));
+      const rows = [
+        ...deniedPermissions.map((code) => ({
+          role,
+          code,
+          allowed: 1,
+          overrideAllowed: 1,
+        })),
+      ];
 
       expect(resolvePermissions(role, rows)).toEqual(role === "admin" ? ["progress.view"] : []);
       for (const code of deniedPermissions) {
@@ -568,12 +578,13 @@ describe("hasPermission", () => {
 });
 
 describe("canAssignSupervisor", () => {
-  it("อนุญาตเฉพาะ head_technician เท่านั้น", () => {
+  it("อนุญาต head_technician และ technician เท่านั้น", () => {
+    expect(canAssignSupervisor("admin")).toBe(false);
     expect(canAssignSupervisor("head_technician")).toBe(true);
+    expect(canAssignSupervisor("technician")).toBe(true);
   });
 
-  it("ห้าม admin, store, user และค่าว่าง มอบหมายหัวหน้าช่าง", () => {
-    expect(canAssignSupervisor("admin")).toBe(false);
+  it("ห้าม role อื่นและค่าว่างมอบหมายช่าง", () => {
     expect(canAssignSupervisor("store")).toBe(false);
     expect(canAssignSupervisor("user")).toBe(false);
     expect(canAssignSupervisor("")).toBe(false);

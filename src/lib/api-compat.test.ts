@@ -364,61 +364,30 @@ describe("legacy API compatibility adapter", () => {
     ]);
   });
 
-  it("checks Main Technician assignment before sending an SO status change", async () => {
-    const adapter = createAdapter([
-      { job: { supervisorId: "main-technician-1" } },
-      { ok: true },
-    ]);
+  it("does not map a direct SO status update action", async () => {
+    const adapter = createAdapter();
 
-    await adapter.api.tasks("updateStatus", {
-      id: "job-1",
-      status: "done",
-      username: "not-sent",
-      password: "not-sent",
-    });
+    const response = await adapter.api.tasks("updateStatus", { id: "job-1", status: "done" });
 
-    expect(adapter.calls.map(({ url, init }) => [
-      url,
-      init?.method,
-      init?.body ? JSON.parse(String(init.body)) : undefined,
-    ])).toEqual([
-      ["/api/jobs/job-1", "GET", undefined],
-      ["/api/jobs/job-1/status", "PATCH", { status: "done" }],
-    ]);
+    expect(response.status).toBe(503);
+    expect(adapter.calls).toHaveLength(0);
   });
 
-  it("blocks an SO status change in the client when Main Technician is missing", async () => {
-    const adapter = createAdapter([{ job: { supervisorId: null, assistant: "Assistant" } }]);
+  it.each(["head_technician", "technician"])(
+    "maps S/N status permission for %s without exposing a manual SO status permission",
+    async role => {
+      const adapter = createAdapter({
+        user: { id: "user-1", role },
+        permissions: ["jobs.change_status"],
+      });
 
-    const response = await adapter.api.tasks("updateStatus", { id: "job-1", status: "progress" });
+      const response = await adapter.api.tasks("permissions");
+      const result = await response.json();
 
-    expect(response.status).toBe(409);
-    expect(await response.json()).toEqual({
-      message: "กรุณากำหนดช่างผู้รับผิดชอบก่อนเปลี่ยนสถานะงาน",
-    });
-    expect(adapter.calls.map(({ url, init }) => [url, init?.method])).toEqual([
-      ["/api/jobs/job-1", "GET"],
-    ]);
-  });
-  it.each([
-    ["head_technician", true],
-    ["technician", false],
-    ["admin", false],
-    ["store", false],
-    ["intern", false],
-    ["user", false],
-  ])("exposes SO status control permission only for Head Technician (%s)", async (role, expected) => {
-    const adapter = createAdapter({
-      user: { id: "user-1", role },
-      permissions: ["jobs.change_status"],
-    });
-
-    const response = await adapter.api.tasks("permissions");
-    const result = await response.json();
-
-    expect(result.permissions["tasks.change_status"]).toBe(true);
-    expect(result.permissions["tasks.change_job_status"]).toBe(expected);
-  });
+      expect(result.permissions["tasks.change_status"]).toBe(true);
+      expect(result.permissions).not.toHaveProperty("tasks.change_job_status");
+    },
+  );
 
   it("maps Progress and S/N status permissions for the UI", async () => {
     const adapter = createAdapter({
@@ -464,12 +433,12 @@ describe("legacy API compatibility adapter", () => {
 
   it.each([
     ["head_technician", true],
-    ["technician", false],
+    ["technician", true],
     ["admin", false],
     ["store", false],
     ["intern", false],
     ["user", false],
-  ])("exposes assignment control only for Head Technician (%s)", async (role, expected) => {
+  ])("exposes assignment control for eligible roles only when permission is granted (%s)", async (role, expected) => {
     const adapter = createAdapter({
       user: { id: "user-1", role },
       permissions: ["jobs.assign_supervisor"],
@@ -481,9 +450,33 @@ describe("legacy API compatibility adapter", () => {
     expect(result.permissions["tasks.assign"]).toBe(expected);
   });
 
+  it("does not expose assignment controls when an eligible role lacks the assignment permission", async () => {
+    const adapter = createAdapter({
+      user: { id: "user-1", role: "technician" },
+      permissions: ["jobs.view"],
+    });
+
+    const response = await adapter.api.tasks("permissions");
+    const result = await response.json();
+
+    expect(result.permissions["tasks.assign"]).toBe(false);
+  });
+
+  it("hides assignment controls from Admin", async () => {
+    const adapter = createAdapter({
+      user: { id: "admin-1", role: "admin" },
+      permissions: ["jobs.view"],
+    });
+
+    const response = await adapter.api.tasks("permissions");
+    const result = await response.json();
+
+    expect(result.permissions["tasks.assign"]).toBe(false);
+  });
+
   it.each([
     ["head_technician", ["jobs.assign_supervisor"], true, false, false],
-    ["technician", ["jobs.view", "jobs.change_status"], false, false, false],
+    ["technician", ["jobs.assign_supervisor", "jobs.view", "jobs.change_status"], true, false, false],
     ["admin", ["jobs.update", "jobs.delete"], false, true, true],
     ["store", ["jobs.update", "jobs.delete"], false, true, true],
     ["intern", ["jobs.view"], false, false, false],

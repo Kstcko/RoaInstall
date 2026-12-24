@@ -1,0 +1,4 @@
+.env
+.env.*
+.mcp.json
+/scripts/dba-schema-verification.sql

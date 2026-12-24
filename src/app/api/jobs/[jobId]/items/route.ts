@@ -3,10 +3,11 @@ import { randomUUID } from "node:crypto";
 import { NextResponse } from "next/server";
 import { getCurrentUser } from "@/lib/auth";
 import { getDatabase } from "@/lib/db";
-import { requirePermission } from "@/lib/permissions";
+import { canAssignSupervisor, requirePermission } from "@/lib/permissions";
 import { readJsonObject } from "@/lib/request";
 import { writeAuditLog } from "@/lib/audit";
 import { validateCsrfToken } from "@/lib/csrf";
+import { syncJobStatusFromItems } from "@/lib/job-status";
 import {
   areValidItemAssignees,
   hasItemMachineDetailsChanged,
@@ -57,10 +58,8 @@ export async function PUT(request: Request, context: Context) {
   try {
     const user = await getCurrentUser();
     if (!user) return NextResponse.json({ error: "กรุณาเข้าสู่ระบบ" }, { status: 401 });
-    if (user.role === "technician") {
-      return NextResponse.json({ error: "Technician ไม่สามารถแก้ไขรายการอุปกรณ์ได้" }, { status: 403 });
-    }
-    if (user.role !== "head_technician") await requirePermission(user.id, "jobs.update");
+    if (user.role === "technician") await requirePermission(user.id, "jobs.assign_supervisor");
+    else if (user.role !== "head_technician") await requirePermission(user.id, "jobs.update");
     const { jobId } = await context.params;
     if (!uuidPattern.test(jobId)) return NextResponse.json({ error: "รหัสงานไม่ถูกต้อง" }, { status: 400 });
     const body = await readJsonObject(request);
@@ -145,7 +144,7 @@ export async function PUT(request: Request, context: Context) {
     const deletedItems = existing.filter((item) => !retainedIds.has(item.id.toLowerCase()));
     const deletedItemsWithAssignments = deletedItems.filter((item) =>
       Boolean(item.assignedUserId || item.assistantUserId));
-    if (user.role === "head_technician" &&
+    if (["head_technician", "technician"].includes(user.role) &&
         (normalizedItems.some((item) => !item.id) ||
          hasItemMachineDetailsChanged(retainedExisting, retainedNext))) {
       await connection.rollback();
@@ -163,22 +162,20 @@ export async function PUT(request: Request, context: Context) {
       await connection.rollback();
       return NextResponse.json({ error: "ต้องให้ Head Technician ยกเลิก Main/Assistant Assignment ก่อนลบ S/N" }, { status: 409 });
     }
-    const nextMap = new Map(normalizedItems.filter((item) => item.id).map((item) => [
-      item.id!.toLowerCase(),
-      { main: item.assignedUserId?.toLowerCase() ?? null, assistant: item.assistantUserId?.toLowerCase() ?? null },
-    ]));
-    const assignmentsChanged = retainedExisting.some((item) => {
-      const next = nextMap.get(item.id.toLowerCase());
-      return next && (
-        next.main !== (item.assignedUserId?.toLowerCase() ?? null) ||
-        next.assistant !== (item.assistantUserId?.toLowerCase() ?? null)
-      );
+    const assignmentsChanged = normalizedItems.some((item) => {
+      if (!item.id) return Boolean(item.assignedUserId || item.assistantUserId);
+      const previous = existingMap.get(item.id.toLowerCase());
+      return !previous ||
+        (item.assignedUserId?.toLowerCase() ?? null) !== (previous.assignedUserId?.toLowerCase() ?? null) ||
+        (item.assistantUserId?.toLowerCase() ?? null) !== (previous.assistantUserId?.toLowerCase() ?? null);
     });
-    if (assignmentsChanged && user.role !== "head_technician") {
+    if (assignmentsChanged && !canAssignSupervisor(user.role)) {
       await connection.rollback();
-      return NextResponse.json({ error: "เฉพาะ Head Technician เท่านั้นที่มอบหมายงานช่างได้" }, { status: 403 });
+      return NextResponse.json({ error: "ไม่มีสิทธิ์มอบหมายงานช่าง" }, { status: 403 });
     }
-    if (assignmentsChanged) await requirePermission(user.id, "jobs.assign_supervisor");
+    if (assignmentsChanged && user.role !== "technician") {
+      await requirePermission(user.id, "jobs.assign_supervisor");
+    }
     if (!areValidItemAssignees(lockedAssignees, normalizedItems.map((item) => ({
       mainAssigneeId: item.assignedUserId,
       assistantAssigneeId: item.assistantUserId,
@@ -239,6 +236,7 @@ export async function PUT(request: Request, context: Context) {
         return NextResponse.json({ error: "SO ที่เสร็จแล้วต้องมี S/N ที่ใช้งานอยู่และเสร็จแล้วเท่านั้น" }, { status: 409 });
       }
     }
+    await syncJobStatusFromItems(connection, jobId, user.id);
     await writeAuditLog(connection, user.id, "job.items_updated", "install_job", jobId, { itemCount: normalizedItems.length });
     await connection.commit();
     return NextResponse.json({ ok: true, count: normalizedItems.length });

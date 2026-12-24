@@ -37,7 +37,8 @@ describe("GET /api/reports/install/eligible", () => {
       expect(mocks.requirePermission).toHaveBeenCalledWith(userId, "jobs.view");
       const [query, values] = mocks.execute.mock.calls[0] as [string, string[]];
       expect(query).toContain("i.deleted_at IS NULL AND j.deleted_at IS NULL");
-      expect(query).toContain("i.status='done' AND j.status='done'");
+      expect(query).toContain("i.status='done'");
+      expect(query).not.toContain("j.status='done'");
       expect(query).toContain("(rs.id IS NULL OR rs.status='pending')");
 
       if (role === "admin" || role === "intern") {

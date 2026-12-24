@@ -181,8 +181,7 @@
       'tasks.edit': has('jobs.update'),
       'tasks.delete': has('jobs.delete'),
       'tasks.change_status': has('jobs.change_status'),
-      'tasks.change_job_status': role === 'head_technician' && has('jobs.change_status'),
-      'tasks.assign': role === 'head_technician' && has('jobs.assign_supervisor'),
+      'tasks.assign': ['head_technician', 'technician'].includes(role) && has('jobs.assign_supervisor'),
       'trash.view': has('trash.view'),
       'trash.restore': has('trash.restore'),
       'trash.permanent_delete': has('trash.permanent_delete'),
@@ -398,20 +397,6 @@
     await apiJson(`/api/jobs/${jobId}`, { method: 'PATCH', body: JSON.stringify(patch) });
   }
 
-  // เปลี่ยนสถานะ SO โดยใช้ session และสิทธิ์ที่ API ตรวจสอบ
-  async function updateStatus(data) {
-    const { job } = await apiJson(`/api/jobs/${encodeURIComponent(data.id)}`, { method: 'GET' });
-    if (!job || !job.supervisorId) {
-      const error = new Error('กรุณากำหนดช่างผู้รับผิดชอบก่อนเปลี่ยนสถานะงาน');
-      error.status = 409;
-      throw error;
-    }
-    await apiJson(`/api/jobs/${data.id}/status`, {
-      method: 'PATCH',
-      body: JSON.stringify({ status: data.status })
-    });
-  }
-
   // จัดการคำสั่งงานและคืนผลลัพธ์ในรูปแบบ Response
   async function handleTasksAction(action, data) {
     switch (action) {
@@ -500,9 +485,6 @@
         return { ok: true };
       case 'delete':
         await apiJson(`/api/jobs/${data.id}/trash`, { method: 'POST', body: '{}' });
-        return { ok: true };
-      case 'updateStatus':
-        await updateStatus(data);
         return { ok: true };
       case 'statusHistory':
         return await apiJson(`/api/jobs/${data.id}/status`, { method: 'GET' });

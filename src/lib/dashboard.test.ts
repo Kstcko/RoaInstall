@@ -217,6 +217,7 @@ async function loadMainDashboard(
     window: dom.window,
     document: dom.window.document,
     TaskStore: taskStore,
+    AppAuth: appAuth,
   });
   runInNewContext(mainSource, context);
   if (dom.window.document.readyState === "loading") {
@@ -490,13 +491,14 @@ describe("job filtering and permissions", () => {
       dom.window.document.querySelector<HTMLButtonElement>("[data-view-task]")?.click();
 
       const details = dom.window.document.getElementById("taskDetailsContent");
-      expect(details?.querySelector('a[href="/report?itemId=item-report"]')).not.toBeNull();
+      expect(Boolean(details?.querySelector('a[href="/report?itemId=item-report"]')))
+        .toBe(["admin", "head_technician", "technician"].includes(role));
       expect(Boolean(details?.querySelector('a[href^="https://forms.office.com"]')))
         .toBe(["admin", "head_technician", "technician"].includes(role));
     },
   );
 
-  it("withholds the external Forms action until both the SO and S/N are done", async () => {
+  it("withholds S/N Report actions until that S/N is done", async () => {
     const dom = await loadMainDashboard([{
       id: "job-report",
       taskId: "SO-REPORT",
@@ -514,6 +516,39 @@ describe("job filtering and permissions", () => {
     expect(details?.querySelector('a[href="/report?itemId=item-report"]')).toBeNull();
     expect(details?.querySelector('a[href^="https://forms.office.com"]')).toBeNull();
   });
+
+  it.each(["waiting", "progress", "done"])(
+    "shows the eligible S/N Report in Dashboard details when the SO is %s",
+    async status => {
+      const dom = await loadMainDashboard([{
+        id: "job-report",
+        taskId: "SO-REPORT",
+        status,
+        items: [{
+          id: "item-report",
+          serialNumber: "SN-REPORT",
+          status: "done",
+          assignedUserId: "current-user",
+        }],
+      }], "technician");
+
+      const dashboardReport = dom.window.document.querySelector(
+        "#dashboardRecentTaskList .s-dashboard-status-cell .s-report-link",
+      );
+      expect(Boolean(dashboardReport)).toBe(status === "done");
+
+      dom.window.document.querySelector<HTMLButtonElement>("[data-view-task]")?.click();
+      const serialReport = dom.window.document.querySelector<HTMLAnchorElement>(
+        "#taskDetailsContent .s-task-details-report-cell a[href^='https://forms.office.com']",
+      );
+      expect(serialReport?.textContent).toBe("Report");
+      expect(serialReport?.target).toBe("_blank");
+      expect(serialReport?.href).toBe(
+        "https://forms.office.com/Pages/ResponsePage.aspx?id=2uUTEl7hvEuifzF4LivwD51sBwGMfQNOgirdMyiL2txUQ1FYSDBOSFA4VzY1SlU4TTM3TUhWQVZUTC4u&origin=QRCode",
+      );
+      dom.window.close();
+    },
+  );
 
   it("provides only the next valid SO status transition", () => {
     const dashboard = createDashboard();

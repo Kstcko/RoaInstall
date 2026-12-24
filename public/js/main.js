@@ -62,19 +62,8 @@ document.addEventListener('DOMContentLoaded', async function () {
 
   const dashboardUser = AppAuth.getCurrentUser();
   const dashboardApi = window.AppDashboard;
-  const canOpenReportForm = (task, item) => {
-    if (task.status !== 'done' || item.status !== 'done' || !dashboardUser || dashboardUser.role === 'intern') {
-      return false;
-    }
-    if (dashboardUser.role === 'admin') return true;
-
-    const userId = dashboardUser.id || dashboardUser.userId;
-    if (typeof userId !== 'string' || !userId) return false;
-    const matchesUser = value => typeof value === 'string' && value.toLowerCase() === userId.toLowerCase();
-    const isAssigned = matchesUser(item.assignedUserId) || matchesUser(item.assistantUserId);
-    const isSupervisor = dashboardUser.role === 'head_technician' && matchesUser(task.technicianId);
-    return isAssigned || isSupervisor;
-  };
+  const canOpenReportForm = (task, item) =>
+    window.TaskDetailsUI.canOpenReportForm(task, item, dashboardUser);
   if (window.location.pathname === '/install' && window.location.hash === '#trash') {
     window.location.replace('/services#trash');
     return;
@@ -1224,7 +1213,7 @@ document.addEventListener('DOMContentLoaded', async function () {
       updateDeliveryDateMinimum();
     }
 
-    // โหลดรายชื่อหัวหน้าช่าง/ผู้ช่วยเฉพาะผู้ที่มีสิทธิ์มอบหมาย (Head Technician)
+    // โหลดรายชื่อช่างและผู้ช่วยเฉพาะผู้ที่มีสิทธิ์มอบหมาย
     const technicianSelect = document.getElementById('technicianId');
     const assistantSelect = document.getElementById('assistantId');
     const assignmentFields = document.getElementById('jobAssignmentFields');
@@ -1371,7 +1360,7 @@ document.addEventListener('DOMContentLoaded', async function () {
         dueAt: formData.get('dueAt'),
         owner: oldTask?.owner || oldTask?.assignee || '',
         installationAssistant: oldTask?.installationAssistant || '',
-        // ส่งข้อมูลมอบหมายเฉพาะเมื่อมีสิทธิ์ (Head Technician) เท่านั้น
+        // ส่งข้อมูลมอบหมายเฉพาะเมื่อมีสิทธิ์เท่านั้น
         ...(editId && canAssign ? {
           technicianId: technicianSelect ? technicianSelect.value : (oldTask?.technicianId || ''),
           ...assistantAssignment

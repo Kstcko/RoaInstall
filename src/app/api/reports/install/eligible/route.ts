@@ -29,7 +29,7 @@ export async function GET() {
        LEFT JOIN users supervisor ON supervisor.id=j.supervisor_id
        LEFT JOIN report_sessions rs ON rs.item_id=i.id
        WHERE i.deleted_at IS NULL AND j.deleted_at IS NULL
-         AND i.status='done' AND j.status='done'
+         AND i.status='done'
          AND (rs.id IS NULL OR rs.status='pending') ${scope}
        ORDER BY j.updated_at DESC,i.serial_number ASC LIMIT 200`,
       scopeValues,

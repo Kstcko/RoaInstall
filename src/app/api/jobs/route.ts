@@ -5,7 +5,7 @@ import type { PoolConnection } from "mysql2/promise";
 import { NextResponse } from "next/server";
 import { getCurrentUser } from "@/lib/auth";
 import { getDatabase } from "@/lib/db";
-import { requirePermission } from "@/lib/permissions";
+import { canAssignSupervisor, requirePermission } from "@/lib/permissions";
 import { isIsoDate, readJsonObject } from "@/lib/request";
 import { writeAuditLog } from "@/lib/audit";
 import { validateCsrfToken } from "@/lib/csrf";
@@ -368,10 +368,11 @@ export async function POST(request: Request) {
     if (items.some((item) => item === null)) return NextResponse.json({ error: "กรุณาตรวจชื่ออุปกรณ์ Serial Number และแผนก" }, { status: 400 });
     const validItems = items as { itemName: string; serialNumber: string; department: string | null; assignedUserId: string | null; assistantUserId: string | null }[];
     const requestedItemAssignment = validItems.some((item) => item.assignedUserId || item.assistantUserId);
-    if (user.role !== "head_technician" && (assistantId || requestedItemAssignment)) {
-      return NextResponse.json({ error: "เฉพาะ Head Technician เท่านั้นที่มอบหมายงานช่างได้" }, { status: 403 });
+    const canAssign = canAssignSupervisor(user.role);
+    if (!canAssign && (assistantId || requestedItemAssignment)) {
+      return NextResponse.json({ error: "ไม่มีสิทธิ์มอบหมายงานช่าง" }, { status: 403 });
     }
-    if (user.role === "head_technician") {
+    if (canAssign && (assistantId || requestedItemAssignment)) {
       await requirePermission(user.id, "jobs.assign_supervisor");
     }
     const serials = validItems.map((item) => item.serialNumber?.toLowerCase()).filter((value): value is string => Boolean(value));

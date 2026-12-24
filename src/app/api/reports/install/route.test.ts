@@ -55,43 +55,47 @@ describe("/api/reports/install", () => {
     expect(mocks.execute.mock.calls[0][1]).toEqual([userId, userId, userId, userId]);
   });
 
-  it("creates a pending Forms session without claiming submission", async () => {
-    mocks.connection.execute
-      .mockResolvedValueOnce([[
-        {
-          serialNumber: "SN-001",
-          itemName: "Device",
-          jobNumber: "JOB-001",
-          itemStatus: "done",
-          jobStatus: "done",
-          jobDeletedAt: null,
-          mainAssigneeId: userId,
-          assistantAssigneeId: null,
-        },
-      ], []])
-      .mockResolvedValueOnce([[], []])
-      .mockResolvedValueOnce([{ affectedRows: 1 }, []]);
+  it.each(["waiting", "progress", "done"])(
+    "creates a pending Forms session for a completed S/N when the SO is %s",
+    async (jobStatus) => {
+      mocks.connection.execute
+        .mockResolvedValueOnce([[
+          {
+            serialNumber: "SN-001",
+            itemName: "Device",
+            jobNumber: "JOB-001",
+            itemStatus: "done",
+            jobStatus,
+            jobDeletedAt: null,
+            mainAssigneeId: userId,
+            assistantAssigneeId: null,
+          },
+        ], []])
+        .mockResolvedValueOnce([[], []])
+        .mockResolvedValueOnce([{ affectedRows: 1 }, []]);
 
-    const { POST } = await import("@/app/api/reports/install/route");
-    const response = await POST(new Request("http://localhost/api/reports/install", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ itemId, formUrl }),
-    }));
+      const { POST } = await import("@/app/api/reports/install/route");
+      const response = await POST(new Request("http://localhost/api/reports/install", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ itemId, formUrl }),
+      }));
 
-    expect(response.status).toBe(201);
-    expect(await response.json()).toMatchObject({
-      itemId,
-      jobNumber: "JOB-001",
-      status: "pending",
-      submitted: false,
-    });
-    expect(mocks.connection.execute).toHaveBeenCalledWith(
-      expect.stringContaining("INSERT INTO report_sessions"),
-      expect.arrayContaining([itemId, formUrl, "SN-001"]),
-    );
-    expect(mocks.connection.commit).toHaveBeenCalledOnce();
-  });
+      expect(response.status).toBe(201);
+      expect(await response.json()).toMatchObject({
+        itemId,
+        jobNumber: "JOB-001",
+        status: "pending",
+        submitted: false,
+      });
+      expect(mocks.connection.execute).toHaveBeenCalledWith(
+        expect.stringContaining("INSERT INTO report_sessions"),
+        expect.arrayContaining([itemId, formUrl, "SN-001"]),
+      );
+      expect(mocks.connection.execute.mock.calls[0][0]).not.toContain("j.status");
+      expect(mocks.connection.commit).toHaveBeenCalledOnce();
+    },
+  );
 
   it("allows the Head Technician supervising the job to open a Forms session", async () => {
     mocks.getCurrentUser.mockResolvedValue({ id: userId, role: "head_technician" });
@@ -103,7 +107,6 @@ describe("/api/reports/install", () => {
           jobNumber: "JOB-001",
           supervisorId: userId,
           itemStatus: "done",
-          jobStatus: "done",
           jobDeletedAt: null,
           mainAssigneeId: null,
           assistantAssigneeId: null,
@@ -137,7 +140,6 @@ describe("/api/reports/install", () => {
           jobNumber: "JOB-001",
           supervisorId: null,
           itemStatus: "done",
-          jobStatus: "done",
           jobDeletedAt: null,
           mainAssigneeId: "55555555-5555-4555-8555-555555555555",
           assistantAssigneeId: userId,
@@ -180,7 +182,6 @@ describe("/api/reports/install", () => {
         jobNumber: "JOB-001",
         supervisorId: null,
         itemStatus: "done",
-        jobStatus: "done",
         jobDeletedAt: null,
         mainAssigneeId: null,
         assistantAssigneeId: null,
@@ -211,7 +212,6 @@ describe("/api/reports/install", () => {
             itemName: "Device",
             jobNumber: "JOB-001",
             itemStatus: "done",
-            jobStatus: "done",
             jobDeletedAt: null,
             mainAssigneeId: role === "admin" || role === "head_technician" ? null : userId,
             assistantAssigneeId: null,

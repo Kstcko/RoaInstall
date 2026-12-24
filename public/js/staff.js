@@ -286,7 +286,7 @@ document.addEventListener('DOMContentLoaded', async () => {
     permissionInputs.forEach(input => {
       const code = input.dataset.permission;
       const restricted = (code === 'users.manage' && role !== 'admin')
-        || (code === 'jobs.assign_supervisor' && role !== 'head_technician');
+        || (code === 'jobs.assign_supervisor' && !['head_technician', 'technician'].includes(role));
       input.checked = !restricted && permissions[code] === true;
       input.disabled = lockedRole || restricted;
     });
@@ -294,8 +294,8 @@ document.addEventListener('DOMContentLoaded', async () => {
     permissionNote.textContent = lockedRole
       ? 'สิทธิ์ Admin ถูกกำหนดโดยระบบและไม่สามารถแก้ไขได้'
       : role === 'head_technician'
-        ? 'สิทธิ์จัดการบัญชีสงวนไว้สำหรับ Admin และการมอบหมายหัวหน้าช่างสงวนไว้สำหรับ Head Technician'
-        : 'สิทธิ์จัดการบัญชีสงวนไว้สำหรับ Admin และการมอบหมายหัวหน้าช่างสงวนไว้สำหรับ Head Technician';
+        ? 'สิทธิ์จัดการบัญชีสงวนไว้สำหรับ Admin และการมอบหมายช่างสงวนไว้สำหรับ Head Technician และ Technician'
+        : 'สิทธิ์จัดการบัญชีสงวนไว้สำหรับ Admin และการมอบหมายช่างสงวนไว้สำหรับ Head Technician และ Technician';
   };
 
   // โหลดรายการ Role และสิทธิ์จาก API

@@ -12,6 +12,7 @@ const task = {
   date: "2026-01-01",
   dueAt: "2026-01-10",
   technician: "Assigned Head",
+  technicianId: "assigned-head",
   installationAssistant: "Assistant",
   status: "progress",
   detail: "Install required software",
@@ -75,6 +76,11 @@ function createHarness({
   const taskDetailsUI = (dom.window as unknown as {
     TaskDetailsUI: {
       renderAction: (item: typeof task) => string;
+      canOpenReportForm: (
+        record: typeof task,
+        serialItem: typeof task.items[number],
+        user: { id?: string; userId?: string; role: string },
+      ) => boolean;
       renderDetails: (
         item: typeof task,
         renderItemActions?: (
@@ -242,6 +248,79 @@ describe("Read-only SO details UI", () => {
       .toBe("SN-002");
   });
 
+  it.each(["waiting", "progress", "done"])(
+    "shows the S/N Report independent of SO status (%s) only to eligible users",
+    (soStatus) => {
+    const { dom, taskDetailsUI } = createHarness();
+    const taskWithStatus = {
+      ...task,
+      status: soStatus,
+      items: [{ ...task.items[0], status: "done", assignedUserId: "current-user" }],
+    };
+    const reportEligibility = (record: typeof task, item: typeof task.items[number]) =>
+      taskDetailsUI.canOpenReportForm(record, item, { id: "current-user", role: "technician" });
+
+    dom.window.document.getElementById("taskDetailsContent")!.innerHTML =
+      taskDetailsUI.renderDetails(taskWithStatus, undefined, reportEligibility);
+    const report = dom.window.document.querySelector<HTMLAnchorElement>(
+      ".s-task-details-report-cell .s-report-link",
+    );
+    expect(report?.textContent).toBe("Report");
+    expect(report?.href).toBe(taskDetailsUI.reportFormUrl);
+    expect(dom.window.document.querySelector(
+      ".s-task-details-item-actions a[href='/report?itemId=item-1']",
+    )).not.toBeNull();
+
+    const unauthorized = (_record: typeof task, item: typeof task.items[number]) =>
+      taskDetailsUI.canOpenReportForm(_record, item, { id: "other-user", role: "technician" });
+    dom.window.document.getElementById("taskDetailsContent")!.innerHTML =
+      taskDetailsUI.renderDetails(taskWithStatus, undefined, unauthorized);
+    expect(dom.window.document.querySelector(
+      ".s-task-details-item-actions a[href='/report?itemId=item-1']",
+    )).toBeNull();
+    expect(dom.window.document.querySelector(".s-task-details-report-cell .s-report-link")).toBeNull();
+    expect(dom.window.document.querySelector(".s-task-details-report-cell")?.textContent).toContain("-");
+    },
+  );
+
+  it.each(["waiting", "progress"])(
+    "hides the S/N Report until that item is done even when the SO is %s",
+    (soStatus) => {
+      const { dom, taskDetailsUI } = createHarness();
+      const unfinishedTask = {
+        ...task,
+        status: soStatus,
+        items: [{ ...task.items[0], status: "progress", assignedUserId: "current-user" }],
+      };
+      const reportEligibility = (record: typeof task, item: typeof task.items[number]) =>
+        taskDetailsUI.canOpenReportForm(record, item, { id: "current-user", role: "technician" });
+
+      dom.window.document.getElementById("taskDetailsContent")!.innerHTML =
+        taskDetailsUI.renderDetails(unfinishedTask, undefined, reportEligibility);
+      expect(dom.window.document.querySelector(".s-task-details-report-cell .s-report-link")).toBeNull();
+    },
+  );
+
+  it("hides the Forms Report when the user lacks jobs.view even if assigned", () => {
+    const { dom, taskDetailsUI } = createHarness({
+      role: "technician",
+      permissions: { "jobs.view": false },
+    });
+    const completedTask = {
+      ...task,
+      items: [{ ...task.items[0], status: "done", assignedUserId: "current-user" }],
+    };
+    const reportEligibility = (record: typeof task, item: typeof task.items[number]) =>
+      taskDetailsUI.canOpenReportForm(record, item, { id: "current-user", role: "technician" });
+
+    dom.window.document.getElementById("taskDetailsContent")!.innerHTML =
+      taskDetailsUI.renderDetails(completedTask, undefined, reportEligibility);
+    expect(dom.window.document.querySelector(".s-task-details-report-cell .s-report-link")).toBeNull();
+    expect(dom.window.document.querySelector(
+      ".s-task-details-item-actions a[href='/report?itemId=item-1']",
+    )).toBeNull();
+  });
+
   it("does not render the external Forms action without an eligibility check", () => {
     const { taskDetailsUI } = createHarness();
     const completedTask = {
@@ -253,29 +332,21 @@ describe("Read-only SO details UI", () => {
     expect(taskDetailsUI.renderDetails(completedTask)).not.toContain("forms.office.com");
   });
 
-  it("shows a Microsoft Forms Report button for an eligible completed SO only", () => {
+  it("does not show an SO-level Report in Task Details", () => {
     const { dom, taskDetailsUI } = createHarness();
-    const canOpenReportForm = () => true;
     const completedTask = {
       ...task,
       status: "done",
-      items: [{ ...task.items[0], status: "done" }],
+      items: [{ ...task.items[0], status: "done", assignedUserId: "current-user" }],
     };
-    const unfinishedTask = { ...completedTask, status: "progress" };
+    const reportEligibility = (_record: typeof task, item: typeof task.items[number]) =>
+      taskDetailsUI.canOpenReportForm(_record, item, { id: "current-user", role: "technician" });
 
     dom.window.document.getElementById("taskDetailsContent")!.innerHTML =
-      taskDetailsUI.renderDetails(unfinishedTask, undefined, canOpenReportForm);
+      taskDetailsUI.renderDetails(completedTask, undefined, reportEligibility);
     expect(dom.window.document.querySelector(".s-task-details-status-value .s-report-link")).toBeNull();
-
-    dom.window.document.getElementById("taskDetailsContent")!.innerHTML =
-      taskDetailsUI.renderDetails(completedTask, undefined, canOpenReportForm);
-    const report = dom.window.document.querySelector<HTMLAnchorElement>(
-      ".s-task-details-status-value .s-report-link",
-    );
-    expect(report?.textContent).toBe("Report");
-    expect(report?.href).toBe(taskDetailsUI.reportFormUrl);
-    expect(report?.target).toBe("_blank");
-    expect(report?.rel).toBe("noopener noreferrer");
+    expect(dom.window.document.querySelector(".s-task-details-report-cell .s-report-link")?.textContent)
+      .toBe("Report");
   });
 
   it("adds the existing Report page for each completed S/N", () => {
@@ -286,9 +357,11 @@ describe("Read-only SO details UI", () => {
     const completedTask = {
       ...task,
       status: "done",
-      items: [{ ...task.items[0], status: "done" }],
+      items: [{ ...task.items[0], status: "done", assignedUserId: "current-user" }],
     };
-    const details = taskDetailsUI.renderDetails(completedTask);
+    const reportEligibility = (_record: typeof task, item: typeof task.items[number]) =>
+      taskDetailsUI.canOpenReportForm(_record, item, { id: "current-user", role: "technician" });
+    const details = taskDetailsUI.renderDetails(completedTask, undefined, reportEligibility);
     expect(details).toContain('href="/report?itemId=item-1"');
   });
 
@@ -325,6 +398,25 @@ describe("Read-only SO details UI", () => {
     expect(status).not.toBeNull();
     expect([...status.options].map(option => option.value)).toEqual(["waiting", "progress"]);
     expect(status.getAttribute("aria-label")).toContain("SN-001");
+  });
+
+  it("requires a Main Technician before showing the S/N status dropdown", () => {
+    const unassignedTask = {
+      ...task,
+      items: [{ ...task.items[0], assignedUserId: null, assistantUserId: "current-user" }],
+    };
+    const { dom, taskDetailsUI } = createHarness({
+      role: "technician",
+      permissions: { "jobs.view": true, "tasks.change_status": true },
+      records: [unassignedTask],
+    });
+
+    dom.window.document.getElementById("taskDetailsContent")!.innerHTML =
+      taskDetailsUI.renderDetails(unassignedTask);
+
+    expect(dom.window.document.querySelector("[data-item-status-id]")).toBeNull();
+    expect(dom.window.document.querySelector(".s-task-details-status-feedback")?.textContent)
+      .toContain("กรุณากำหนด Main Technician");
   });
 
   it.each([
@@ -414,6 +506,19 @@ describe("Read-only SO details UI", () => {
     expect(select.dataset.currentStatus).toBe("done");
   });
 
+  it.each(["admin", "store", "user", "head_technician", "technician", "intern"])(
+    "shows SO status as read-only for %s because it is derived from S/N statuses",
+    role => {
+      const { dom, taskDetailsUI } = createHarness({ role });
+      dom.window.document.getElementById("taskDetailsContent")!.innerHTML =
+        taskDetailsUI.renderDetails(task);
+
+      expect(dom.window.document.querySelector("[data-job-status-id]")).toBeNull();
+      expect(dom.window.document.querySelector(".s-task-details-status-value")?.textContent)
+        .toContain("คำนวณจากสถานะ S/N");
+    },
+  );
+
   it("lets Intern open the existing Report page without adding report mutation controls", () => {
     const { dom, taskDetailsUI } = createHarness({ role: "intern" });
     const completedTask = {
@@ -425,7 +530,9 @@ describe("Read-only SO details UI", () => {
     dom.window.document.getElementById("taskDetailsContent")!.innerHTML = details;
 
     expect(dom.window.document.querySelector("#taskDetailsContent a[href='/report?itemId=item-1']"))
-      .not.toBeNull();
+      .toBeNull();
+    expect(dom.window.document.querySelector("#taskDetailsContent .s-task-details-report-cell .s-report-link"))
+      .toBeNull();
     expect(dom.window.document.querySelector("#taskDetailsContent a[href*='edit=']")).toBeNull();
     expect(dom.window.document.querySelector("#taskDetailsContent form, #taskDetailsContent input"))
       .toBeNull();

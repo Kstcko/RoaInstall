@@ -19,6 +19,19 @@ const TaskDetailsUI = (() => {
     '"': '&quot;'
   }[character]));
 
+  const canOpenReportForm = (task, item, user) => {
+    if (item.status !== 'done' || !user || !TaskStore.hasPermission('jobs.view') ||
+        user.role === 'intern') return false;
+    if (user.role === 'admin') return true;
+
+    const userId = user.id || user.userId;
+    if (typeof userId !== 'string' || !userId) return false;
+    const matchesUser = value => typeof value === 'string' && value.toLowerCase() === userId.toLowerCase();
+    const isAssigned = matchesUser(item.assignedUserId) || matchesUser(item.assistantUserId);
+    const isSupervisor = user.role === 'head_technician' && matchesUser(task.technicianId);
+    return isAssigned || isSupervisor;
+  };
+
   const renderAction = task => TaskStore.hasPermission('jobs.view')
     ? `<button class="s-task-details-button" type="button" data-view-task="${escapeText(task.id)}" aria-label="ดูรายละเอียด SO ${escapeText(task.taskId || task.id)}">รายละเอียด</button>`
     : '';
@@ -29,22 +42,27 @@ const TaskDetailsUI = (() => {
     const assignmentControls = typeof renderItemActions === 'function'
       ? renderItemActions(task, item)
       : null;
-    const canEditStatus = typeof TaskStore.canManageItem === 'function'
+    const canChangeStatus = typeof TaskStore.canManageItem === 'function'
       && TaskStore.canManageItem(item, 'tasks.change_status', AppAuth.getCurrentUser());
+    const hasMainTechnician = typeof item.assignedUserId === 'string' && item.assignedUserId.trim() !== '';
+    const canEditStatus = canChangeStatus && hasMainTechnician;
     const itemStatusOptions = itemStatusTransitions[item.status] || [];
     const itemStatusControl = canEditStatus
       ? `<select class="s-task-details-status-select" data-item-status-id="${escapeText(item.id)}" data-job-id="${escapeText(task.id)}" data-current-status="${escapeText(item.status || '')}" aria-label="เปลี่ยนสถานะ ${escapeText(serial)}" aria-describedby="item-status-feedback-${escapeText(item.id)}" ${itemStatusOptions.length === 1 ? 'disabled' : ''}>
           ${itemStatusOptions.map(value => `<option value="${value}"${item.status === value ? ' selected' : ''}>${escapeText(statusNames[value])}</option>`).join('')}
         </select>
         <span id="item-status-feedback-${escapeText(item.id)}" class="s-task-details-status-feedback" role="status" aria-live="polite"></span>`
-      : `<span class="s-job-status status-${escapeText(item.status || 'waiting')}">${escapeText(status)}</span>`;
+      : `<span class="s-job-status status-${escapeText(item.status || 'waiting')}">${escapeText(status)}</span>${canChangeStatus && !hasMainTechnician
+        ? '<span class="s-task-details-status-feedback" role="status">กรุณากำหนด Main Technician ก่อนเปลี่ยนสถานะ S/N</span>'
+        : ''}`;
     const progressAction = canViewProgress
       ? `<button class="s-progress-view" type="button" data-item-progress="${escapeText(item.id)}" data-job-id="${escapeText(task.id)}" data-serial-number="${escapeText(serial)}" data-item-status="${escapeText(item.status || '')}" data-item-assigned-user-id="${escapeText(item.assignedUserId || '')}" data-item-assistant-user-id="${escapeText(item.assistantUserId || '')}" aria-label="ดู Progress ของ ${escapeText(serial)}">ดู Progress</button>`
       : '';
-    const inAppReportAction = task.status === 'done' && item.status === 'done'
+    const canReport = typeof canOpenReportForm === 'function' && canOpenReportForm(task, item);
+    const inAppReportAction = item.status === 'done' && canReport
       ? `<a class="s-report-link" href="/report?itemId=${encodeURIComponent(item.id)}" aria-label="เปิดรายงานของ ${escapeText(serial)}">Report Computer Install</a>`
       : '';
-    const reportFormAction = canOpenReportForm(task, item)
+    const reportFormAction = canReport
       ? `<a class="s-report-link s-task-details-report-link" href="${escapeText(reportFormUrl)}" target="_blank" rel="noopener noreferrer" aria-label="เปิด Report Form สำหรับ ${escapeText(serial)}">Report</a>`
       : '<span class="s-task-details-report-unavailable">-</span>';
     const mainAssignee = item.assignedUser || item.assignedUserId || 'ยังไม่มอบหมาย';
@@ -80,7 +98,6 @@ const TaskDetailsUI = (() => {
     const canEdit = TaskStore.hasPermission('tasks.edit');
     const canViewProgress = TaskStore.hasPermission('progress.view');
     const items = Array.isArray(task.items) ? task.items : [];
-    const soReportAction = renderSoReportAction(task, canOpenReportForm);
     return `
       <section class="s-task-history-panel" aria-label="ประวัติสถานะ SO">
         <div>
@@ -97,7 +114,7 @@ const TaskDetailsUI = (() => {
         <div><dt>วันที่จัดส่ง</dt><dd>${escapeText(task.dueAt || '-')}</dd></div>
         <div><dt>ช่างผู้รับผิดชอบหลัก</dt><dd>${escapeText(task.technician || 'รอมอบหมาย')}</dd></div>
         <div><dt>ช่างช่วยเหลือ</dt><dd>${escapeText(task.installationAssistant || '-')}</dd></div>
-        <div><dt>สถานะ SO</dt><dd class="s-task-details-status-value"><span>${escapeText(statusNames[task.status] || 'ไม่ทราบสถานะ')}</span>${soReportAction}</dd></div>
+        <div><dt>สถานะ SO</dt><dd class="s-task-details-status-value">${escapeText(statusNames[task.status] || 'ไม่ทราบสถานะ')} <small>คำนวณจากสถานะ S/N</small></dd></div>
       </dl>
       <section class="s-task-details-description">
         <h3>รายละเอียดงาน</h3>
@@ -225,7 +242,7 @@ const TaskDetailsUI = (() => {
     });
   };
 
-  return { renderAction, renderDetails, renderSoReportAction, reportFormUrl, setup };
+  return { canOpenReportForm, renderAction, renderDetails, renderSoReportAction, reportFormUrl, setup };
 })();
 
 window.TaskDetailsUI = TaskDetailsUI;

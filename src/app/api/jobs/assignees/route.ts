@@ -5,22 +5,20 @@ import { getDatabase } from "@/lib/db";
 import {
   ASSIGNABLE_ASSISTANT_ROLE_CODES,
   ASSIGNABLE_ROLE_CODES,
-  getUserPermissions,
+  canAssignSupervisor,
   isAssignableAssistantRoleCode,
   isAssignableRoleCode,
+  requirePermission,
 } from "@/lib/permissions";
 
 export async function GET() {
   try {
     const user = await getCurrentUser();
     if (!user) return NextResponse.json({ error: "กรุณาเข้าสู่ระบบ" }, { status: 401 });
-    if (user.role !== "head_technician") {
-      return NextResponse.json({ error: "เฉพาะ Head Technician เท่านั้นที่ดูรายชื่อเพื่อมอบหมายงานได้" }, { status: 403 });
+    if (!canAssignSupervisor(user.role)) {
+      return NextResponse.json({ error: "ไม่มีสิทธิ์ดูรายชื่อเพื่อมอบหมายงาน" }, { status: 403 });
     }
-    const permissions = await getUserPermissions(user.id);
-    if (!permissions.includes("jobs.create") && !permissions.includes("jobs.assign_supervisor")) {
-      return NextResponse.json({ error: "ไม่มีสิทธิ์ดูรายชื่อผู้รับผิดชอบ" }, { status: 403 });
-    }
+    await requirePermission(user.id, "jobs.assign_supervisor");
     const candidateRoleCodes = [...new Set([
       ...ASSIGNABLE_ROLE_CODES,
       ...ASSIGNABLE_ASSISTANT_ROLE_CODES,

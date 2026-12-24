@@ -26,7 +26,7 @@ vi.mock("@/lib/permissions", () => ({
   ASSIGNABLE_ASSISTANT_ROLE_CODES: ["head_technician", "technician", "intern"],
   ASSIGNABLE_ROLE_CODES: ["head_technician", "technician"],
   requirePermission: mocks.requirePermission,
-  canAssignSupervisor: mocks.canAssignSupervisor,
+  canAssignSupervisor: (role: string) => ["head_technician", "technician"].includes(role),
 }));
 vi.mock("@/lib/audit", () => ({ writeAuditLog: mocks.writeAuditLog }));
 vi.mock("@/lib/csrf", () => ({ validateCsrfToken: mocks.validateCsrfToken }));
@@ -748,7 +748,7 @@ describe("POST /api/jobs S/N validation", () => {
     expect((inserts[0][1] as unknown[])[0]).toBe((inserts[1][1] as unknown[])[0]);
   });
 
-  it.each(["admin", "store", "user"])(
+  it.each(["store", "user"])(
     "rejects %s from assigning a technician while creating an SO",
     async (role) => {
       mocks.getCurrentUser.mockResolvedValue({ id: actorId, role });
@@ -763,11 +763,26 @@ describe("POST /api/jobs S/N validation", () => {
     },
   );
 
+  it("rejects Admin from creating an SO with Main or Assistant assignments", async () => {
+    mocks.getCurrentUser.mockResolvedValue({ id: actorId, role: "admin" });
+    const { POST } = await import("@/app/api/jobs/route");
+
+    const response = await POST(createRequest([
+      { itemName: "Device", serialNumber: "SN-001", assignedUserId: otherUserId, assistantUserId: internId },
+    ], internId));
+
+    expect(response.status).toBe(403);
+    expect(mocks.requirePermission).not.toHaveBeenCalledWith(actorId, "jobs.assign_supervisor");
+    expect(mocks.getConnection).not.toHaveBeenCalled();
+  });
+
   it("rejects Head Technician SO creation without the assignment permission", async () => {
     mocks.requirePermission.mockRejectedValue(new Error("FORBIDDEN"));
     const { POST } = await import("@/app/api/jobs/route");
 
-    const response = await POST(createRequest([]));
+    const response = await POST(createRequest([
+      { itemName: "Device", serialNumber: "SN-001", assignedUserId: otherUserId },
+    ]));
 
     expect(response.status).toBe(403);
     expect(mocks.getConnection).not.toHaveBeenCalled();

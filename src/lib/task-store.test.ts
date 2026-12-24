@@ -45,24 +45,12 @@ describe("TaskStore SO number suggestion", () => {
 });
 
 describe("TaskStore status payloads", () => {
-  it("sends only the SO identifier and status for SO changes", async () => {
-    const calls: { action: string; data?: Record<string, unknown> }[] = [];
-    const tasks = vi.fn(async (action: string, data?: Record<string, unknown>) => {
-      calls.push({ action, data });
-      return {
-        ok: true,
-        json: async () => action === "permissions" ? { permissions: {} } : { ok: true },
-      };
-    });
-    const context = { AppApi: { tasks } };
+  it("does not expose a manual SO status update method", () => {
+    const context = { AppApi: { tasks: vi.fn() } };
     runInNewContext(taskStoreSource, context);
 
-    await runInNewContext("TaskStore.updateStatus('job-1', 'done')", context);
-
-    expect(calls).toEqual([
-      { action: "permissions", data: {} },
-      { action: "updateStatus", data: { id: "job-1", status: "done" } },
-    ]);
+    expect(runInNewContext("'updateStatus' in TaskStore", context)).toBe(false);
+    expect(context.AppApi.tasks).not.toHaveBeenCalled();
   });
 
   it("sends only job, item, and status for S/N changes", async () => {

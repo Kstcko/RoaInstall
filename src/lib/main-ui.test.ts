@@ -58,12 +58,12 @@ describe("UI asset references", () => {
       ["/css/login.css", "3"],
       ["/css/services.css", "20261224-2"],
       ["/css/staff.css", "20261222-3"],
-      ["/js/api-compat.js", "20261224-2"],
+      ["/js/api-compat.js", "20261224-4"],
       ["/js/core/app-shell.js", "20261222-4"],
       ["/js/core/dashboard.js", "20261222-3"],
-      ["/js/main.js", "20261224-3"],
-      ["/js/tasks/task-details-ui.js", "20261224-3"],
-      ["/js/tasks/task-store.js", "20261224-2"],
+      ["/js/main.js", "20261224-5"],
+      ["/js/tasks/task-details-ui.js", "20261224-7"],
+      ["/js/tasks/task-store.js", "20261224-3"],
       ["/js/tasks/item-progress-ui.js", "20261224-2"],
       ["/js/profile.js", "20261222-3"],
     ]);
@@ -120,6 +120,16 @@ describe("UI asset references", () => {
     expect(mainSource).not.toMatch(/statusDialog|statusUsername|statusPassword|getStatusCredentials|reauthenticated/);
     expect(taskDetailsSource).not.toMatch(/statusReauth|statusUsername|statusPassword|reauthentication|getStatusCredentials/);
     expect(itemProgressSource).not.toMatch(/item-status-reauth|itemStatusUsername|itemStatusPassword|requiresReauth|elements\.username|elements\.password/);
+  });
+
+  it("uses the shared Report eligibility for Dashboard and Task Details", () => {
+    expect(mainSource).toContain("window.TaskDetailsUI.canOpenReportForm(task, item, dashboardUser)");
+    expect(mainSource).toContain("window.TaskDetailsUI.renderSoReportAction(task, canOpenReportForm)");
+    const reportEligibility = taskDetailsSource.match(
+      /const canOpenReportForm = \(task, item, user\) => \{([\s\S]*?)\n  \};/,
+    )?.[1];
+    expect(reportEligibility).toContain("item.status !== 'done'");
+    expect(reportEligibility).not.toContain("task.status");
   });
 
   it("applies one shared, responsive input style to the Login identifier and password", () => {

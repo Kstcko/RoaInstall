@@ -14,6 +14,7 @@ const mocks = vi.hoisted(() => ({
   requirePermission: vi.fn(),
   writeAuditLog: vi.fn(),
   validateCsrfToken: vi.fn(),
+  syncJobStatusFromItems: vi.fn(),
 }));
 
 vi.mock("@/lib/auth", () => ({ getCurrentUser: mocks.getCurrentUser }));
@@ -21,6 +22,7 @@ vi.mock("@/lib/db", () => ({ getDatabase: mocks.getDatabase }));
 vi.mock("@/lib/permissions", () => ({ requirePermission: mocks.requirePermission }));
 vi.mock("@/lib/audit", () => ({ writeAuditLog: mocks.writeAuditLog }));
 vi.mock("@/lib/csrf", () => ({ validateCsrfToken: mocks.validateCsrfToken }));
+vi.mock("@/lib/job-status", () => ({ syncJobStatusFromItems: mocks.syncJobStatusFromItems }));
 
 const actorId = "22222222-2222-4222-8222-222222222222";
 const jobId = "11111111-1111-4111-8111-111111111111";
@@ -43,6 +45,7 @@ describe("PATCH /api/jobs/[jobId]/items/[itemId]/status authorization", () => {
     mocks.requirePermission.mockResolvedValue(undefined);
     mocks.writeAuditLog.mockResolvedValue(undefined);
     mocks.validateCsrfToken.mockResolvedValue(true);
+    mocks.syncJobStatusFromItems.mockResolvedValue("progress");
     mocks.connection.execute.mockResolvedValue([[
       {
         status: "waiting",
@@ -82,7 +85,7 @@ describe("PATCH /api/jobs/[jobId]/items/[itemId]/status authorization", () => {
     const body = await response.json();
 
     expect(response.status).toBe(200);
-    expect(body).toEqual({ ok: true, status: "progress" });
+    expect(body).toEqual({ ok: true, status: "progress", jobStatus: "progress" });
     expect(mocks.connection.commit).toHaveBeenCalledOnce();
   });
 
@@ -105,7 +108,20 @@ describe("PATCH /api/jobs/[jobId]/items/[itemId]/status authorization", () => {
     expect(mocks.connection.commit).toHaveBeenCalledOnce();
   });
 
+  it("allows a Head Technician to change S/N status when a Main Technician is assigned", async () => {
+    mocks.getCurrentUser.mockResolvedValue({ id: actorId, role: "head_technician" });
+
+    const { PATCH } = await import("@/app/api/jobs/[jobId]/items/[itemId]/status/route");
+    const response = await PATCH(createRequest(), { params: Promise.resolve({ jobId, itemId }) });
+
+    expect(response.status).toBe(200);
+    expect(mocks.requirePermission).toHaveBeenCalledWith(actorId, "jobs.change_status");
+    expect(mocks.syncJobStatusFromItems).toHaveBeenCalledWith(mocks.connection, jobId, actorId);
+    expect(mocks.connection.commit).toHaveBeenCalledOnce();
+  });
+
   it("changes S/N to Done without credentials and records the status audit", async () => {
+    mocks.syncJobStatusFromItems.mockResolvedValue("done");
     mocks.connection.execute.mockImplementation(async (query: string) => {
       if (query.includes("SELECT id FROM install_jobs")) return [[{ id: jobId }], []];
       return [[{
@@ -121,7 +137,7 @@ describe("PATCH /api/jobs/[jobId]/items/[itemId]/status authorization", () => {
     const response = await PATCH(createRequest("done"), { params: Promise.resolve({ jobId, itemId }) });
 
     expect(response.status).toBe(200);
-    expect(await response.json()).toEqual({ ok: true, status: "done" });
+    expect(await response.json()).toEqual({ ok: true, status: "done", jobStatus: "done" });
     expect(mocks.connection.commit).toHaveBeenCalledOnce();
     expect(mocks.writeAuditLog).toHaveBeenCalledWith(
       mocks.connection,
@@ -183,15 +199,33 @@ describe("PATCH /api/jobs/[jobId]/items/[itemId]/status authorization", () => {
     expect(mocks.getConnection).not.toHaveBeenCalled();
   });
 
-  it("allows a head technician with permission to change an unassigned item", async () => {
-    mocks.getCurrentUser.mockResolvedValue({ id: actorId, role: "head_technician" });
+  it.each(["head_technician", "technician"])(
+    "requires a Main Technician before %s can change an S/N status",
+    async (role) => {
+    mocks.getCurrentUser.mockResolvedValue({ id: actorId, role });
+    mocks.connection.execute.mockImplementation(async (query: string) => {
+      if (query.includes("SELECT id FROM install_jobs")) return [[{ id: jobId }], []];
+      return [[{
+        status: "waiting",
+        serialNumber: "SN-001",
+        itemName: "Device",
+        mainAssigneeId: null,
+        assistantAssigneeId: role === "technician" ? actorId : null,
+      }], []];
+    });
 
     const { PATCH } = await import("@/app/api/jobs/[jobId]/items/[itemId]/status/route");
     const response = await PATCH(createRequest(), { params: Promise.resolve({ jobId, itemId }) });
 
-    expect(response.status).toBe(200);
-    expect(mocks.connection.commit).toHaveBeenCalledOnce();
-  });
+    expect(response.status).toBe(409);
+    expect(await response.json()).toEqual({
+      error: "กรุณากำหนด Main Technician ก่อนเปลี่ยนสถานะ S/N",
+    });
+    expect(mocks.syncJobStatusFromItems).not.toHaveBeenCalled();
+    expect(mocks.connection.rollback).toHaveBeenCalledOnce();
+    expect(mocks.connection.commit).not.toHaveBeenCalled();
+    },
+  );
 
   it("rejects an intern before opening a database transaction", async () => {
     mocks.getCurrentUser.mockResolvedValue({ id: actorId, role: "intern" });

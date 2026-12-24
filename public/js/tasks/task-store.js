@@ -204,11 +204,6 @@ const TaskStore = (() => {
   }
 
   // ขอให้ API เปลี่ยนสถานะ SO โดยใช้ session ปัจจุบัน
-  async function updateStatus(id, status) {
-    await initialize();
-    await request('updateStatus', { id, status });
-  }
-
   async function getStatusHistory(id) {
     await initialize();
     const result = await request('statusHistory', { id });
@@ -311,7 +306,6 @@ const TaskStore = (() => {
     assignAssistant,
     updateItemAssignments,
     remove,
-    updateStatus,
     getStatusHistory,
     getItemProgress,
     getItemProgressHistory,

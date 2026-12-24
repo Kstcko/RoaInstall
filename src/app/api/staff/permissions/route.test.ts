@@ -99,4 +99,30 @@ describe("/api/staff/permissions role policy", () => {
     );
     expect(mocks.connection.commit).not.toHaveBeenCalled();
   });
+
+  it("allows Admin to configure the Technician assignment permission", async () => {
+    mocks.connection.execute
+      .mockResolvedValueOnce([[{ id: "technician-role" }], []])
+      .mockResolvedValueOnce([[
+        { id: "permission-view", code: "jobs.view" },
+        { id: "permission-assign", code: "jobs.assign_supervisor" },
+      ], []]);
+    const { PATCH } = await import("@/app/api/staff/permissions/route");
+
+    const response = await PATCH(new Request("http://localhost/api/staff/permissions", {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        roleCode: "technician",
+        permissions: ["jobs.view", "jobs.assign_supervisor"],
+      }),
+    }));
+
+    expect(response.status).toBe(200);
+    expect(mocks.connection.execute).toHaveBeenCalledWith(
+      expect.stringContaining("INSERT INTO role_permissions"),
+      ["technician-role", "permission-assign", true],
+    );
+    expect(mocks.connection.commit).toHaveBeenCalledOnce();
+  });
 });

@@ -7,6 +7,7 @@ import { canAssignSupervisor, requirePermission } from "@/lib/permissions";
 import { isIsoDate, readJsonObject } from "@/lib/request";
 import { writeAuditLog } from "@/lib/audit";
 import { validateCsrfToken } from "@/lib/csrf";
+import { syncJobStatusFromItems } from "@/lib/job-status";
 import {
   areValidItemAssignees,
   hasItemMachineDetailsChanged,
@@ -75,7 +76,7 @@ export async function PATCH(request: Request, context: Context) {
     const editingItems = "items" in body;
     const editing = editingJobFields || editingItems;
     if (!assigning && !editing) return NextResponse.json({ error: "ไม่มีข้อมูลที่ต้องการแก้ไข" }, { status: 400 });
-    if (actor.role === "technician") {
+    if (actor.role === "technician" && (editingJobFields || editingItems)) {
       return NextResponse.json({ error: "Technician ไม่สามารถแก้ไขข้อมูลงานหรือรายการอุปกรณ์ได้" }, { status: 403 });
     }
     if (editingJobFields && actor.role === "head_technician") {
@@ -214,17 +215,17 @@ export async function PATCH(request: Request, context: Context) {
       const supervisorChanged = supervisorId !== current.supervisorId.toLowerCase();
       const assistantChanged = "assistantId" in body;
       if (supervisorChanged) {
-        if (actor.role !== "head_technician" || !canAssignSupervisor(actor.role)) {
+        if (!canAssignSupervisor(actor.role)) {
           await connection.rollback();
-          return NextResponse.json({ error: "เฉพาะ Head Technician เท่านั้นที่เปลี่ยนหัวหน้างานได้" }, { status: 403 });
+          return NextResponse.json({ error: "ไม่มีสิทธิ์เปลี่ยนผู้รับผิดชอบหลัก" }, { status: 403 });
         }
         await requirePermission(actor.id, "jobs.assign_supervisor");
       }
       // เปลี่ยนผู้ช่วย: ใช้สิทธิ์ jobs.assign_supervisor ตามนโยบายเดิม
       if (assistantChanged) {
-        if (actor.role !== "head_technician" || !canAssignSupervisor(actor.role)) {
+        if (!canAssignSupervisor(actor.role)) {
           await connection.rollback();
-          return NextResponse.json({ error: "เฉพาะ Head Technician เท่านั้นที่มอบหมายผู้ช่วยได้" }, { status: 403 });
+          return NextResponse.json({ error: "ไม่มีสิทธิ์มอบหมายผู้ช่วย" }, { status: 403 });
         }
         await requirePermission(actor.id, "jobs.assign_supervisor");
       }
@@ -347,20 +348,16 @@ export async function PATCH(request: Request, context: Context) {
           await connection.rollback();
           return NextResponse.json({ error: "ต้องให้ Head Technician ยกเลิก Main/Assistant Assignment ก่อนลบ S/N" }, { status: 409 });
         }
-        const nextMap = new Map(normalizedItems.filter((item) => item.id).map((item) => [
-          item.id!.toLowerCase(),
-          { main: item.assignedUserId?.toLowerCase() ?? null, assistant: item.assistantUserId?.toLowerCase() ?? null },
-        ]));
-        const assignmentsChanged = retainedExisting.some((item) => {
-          const next = nextMap.get(item.id.toLowerCase());
-          return next && (
-            next.main !== (item.assignedUserId?.toLowerCase() ?? null) ||
-            next.assistant !== (item.assistantUserId?.toLowerCase() ?? null)
-          );
+        const assignmentsChanged = normalizedItems.some((item) => {
+          if (!item.id) return Boolean(item.assignedUserId || item.assistantUserId);
+          const previous = existingMap.get(item.id.toLowerCase());
+          return !previous ||
+            (item.assignedUserId?.toLowerCase() ?? null) !== (previous.assignedUserId?.toLowerCase() ?? null) ||
+            (item.assistantUserId?.toLowerCase() ?? null) !== (previous.assistantUserId?.toLowerCase() ?? null);
         });
-        if (assignmentsChanged && actor.role !== "head_technician") {
+        if (assignmentsChanged && !canAssignSupervisor(actor.role)) {
           await connection.rollback();
-          return NextResponse.json({ error: "เฉพาะ Head Technician เท่านั้นที่มอบหมายงานช่างได้" }, { status: 403 });
+          return NextResponse.json({ error: "ไม่มีสิทธิ์มอบหมายงานช่าง" }, { status: 403 });
         }
         if (assignmentsChanged) await requirePermission(actor.id, "jobs.assign_supervisor");
 
@@ -425,6 +422,7 @@ export async function PATCH(request: Request, context: Context) {
             return NextResponse.json({ error: "SO ที่เสร็จแล้วต้องมี S/N ที่ใช้งานอยู่และเสร็จแล้วเท่านั้น" }, { status: 409 });
           }
         }
+        await syncJobStatusFromItems(connection, jobId, actor.id);
         await writeAuditLog(connection, actor.id, "job.items_updated", "install_job", jobId, { itemCount: normalizedItems.length });
       }
       await writeAuditLog(connection, actor.id, "job.updated", "install_job", jobId, { changedFields: entries.map(([key]) => key).join(",") });

@@ -38,7 +38,6 @@ const roleDeniedPermissions: Partial<Record<RoleCode, ReadonlySet<PermissionCode
     "jobs.create",
     "jobs.update",
     "jobs.delete",
-    "jobs.assign_supervisor",
     "trash.view",
     "trash.restore",
     "trash.permanent_delete",
@@ -125,7 +124,6 @@ const hardDeniedPermissions: Partial<Record<RoleCode, ReadonlySet<PermissionCode
     "jobs.create",
     "jobs.update",
     "jobs.delete",
-    "jobs.assign_supervisor",
     "trash.restore",
     "trash.permanent_delete",
     "users.manage",
@@ -140,6 +138,7 @@ const roleDefaultPermissions: Partial<Record<RoleCode, ReadonlySet<PermissionCod
   admin: new Set(["progress.view"]),
   head_technician: new Set(progressPermissionCodes),
   technician: new Set([
+    "jobs.assign_supervisor",
     "progress.view",
     "progress.create",
     "progress.update",
@@ -303,8 +302,7 @@ export async function requirePermission(userId: string, permission: PermissionCo
   if (!(await hasPermission(userId, permission))) throw new Error("FORBIDDEN");
 }
 
-// กติกาธุรกิจ: มีเพียง Head Technician เท่านั้นที่มอบหมาย/เปลี่ยนหัวหน้าช่างได้
-// (ไม่ใช้สิทธิ์ jobs.assign_supervisor อย่างเดียว เพราะบาง role เดิมก็มีสิทธิ์นี้)
+// ควบคุม Role ที่ทำรายการมอบหมาย ส่วน Permission เฉพาะยังตรวจแยกที่ API
 export function canAssignSupervisor(role: string): boolean {
-  return role === "head_technician";
+  return role === "head_technician" || role === "technician";
 }
