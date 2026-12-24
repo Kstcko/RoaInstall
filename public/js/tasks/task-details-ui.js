@@ -21,15 +21,13 @@ const TaskDetailsUI = (() => {
 
   const canOpenReportForm = (task, item, user) => {
     if (item.status !== 'done' || !user || !TaskStore.hasPermission('jobs.view')) return false;
-    if (user.role === 'admin') return true;
+    if (["admin", "head_technician", "technician"].includes(user.role)) return true;
 
     const userId = user.id || user.userId;
     if (typeof userId !== 'string' || !userId) return false;
     const matchesUser = value => typeof value === 'string' && value.toLowerCase() === userId.toLowerCase();
     if (user.role === 'intern') return matchesUser(item.assistantUserId);
-    const isAssigned = matchesUser(item.assignedUserId) || matchesUser(item.assistantUserId);
-    const isSupervisor = user.role === 'head_technician' && matchesUser(task.technicianId);
-    return isAssigned || isSupervisor;
+    return false;
   };
 
   const renderAction = task => TaskStore.hasPermission('jobs.view')
@@ -59,9 +57,6 @@ const TaskDetailsUI = (() => {
       ? `<button class="s-progress-view" type="button" data-item-progress="${escapeText(item.id)}" data-job-id="${escapeText(task.id)}" data-serial-number="${escapeText(serial)}" data-item-status="${escapeText(item.status || '')}" data-item-assigned-user-id="${escapeText(item.assignedUserId || '')}" data-item-assistant-user-id="${escapeText(item.assistantUserId || '')}" aria-label="ดู Progress ของ ${escapeText(serial)}">ดู Progress</button>`
       : '';
     const canReport = typeof canOpenReportForm === 'function' && canOpenReportForm(task, item);
-    const inAppReportAction = item.status === 'done' && canReport
-      ? `<a class="s-report-link" href="/report?itemId=${encodeURIComponent(item.id)}" aria-label="เปิดรายงานของ ${escapeText(serial)}">Report Computer Install</a>`
-      : '';
     const reportFormAction = canReport
       ? `<a class="s-report-link s-task-details-report-link" href="${escapeText(reportFormUrl)}" target="_blank" rel="noopener noreferrer" aria-label="เปิด Report Form สำหรับ ${escapeText(serial)}">Report</a>`
       : '<span class="s-task-details-report-unavailable">-</span>';
@@ -75,7 +70,6 @@ const TaskDetailsUI = (() => {
             <strong>${escapeText(serial)}</strong>
             ${item.itemName ? `<span>${escapeText(item.itemName)}</span>` : ''}
             ${item.department ? `<small>${escapeText(item.department)}</small>` : ''}
-            <div class="s-task-details-item-actions">${inAppReportAction}</div>
           </div>
         </td>
         <td>${assignmentControls?.main || `<span class="s-task-details-assignee">${escapeText(mainAssignee)}</span>`}</td>

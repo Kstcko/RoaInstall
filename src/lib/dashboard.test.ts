@@ -491,10 +491,8 @@ describe("job filtering and permissions", () => {
       dom.window.document.querySelector<HTMLButtonElement>("[data-view-task]")?.click();
 
       const details = dom.window.document.getElementById("taskDetailsContent");
-      expect(Boolean(details?.querySelector('a[href="/report?itemId=item-report"]')))
-        .toBe(["admin", "head_technician", "technician"].includes(role));
       expect(Boolean(details?.querySelector('a[href^="https://forms.office.com"]')))
-        .toBe(["admin", "head_technician", "technician"].includes(role));
+        .toBe(["admin", "head_technician", "technician", "intern"].includes(role));
     },
   );
 
@@ -513,7 +511,6 @@ describe("job filtering and permissions", () => {
     dom.window.document.querySelector<HTMLButtonElement>("[data-view-task]")?.click();
 
     const details = dom.window.document.getElementById("taskDetailsContent");
-    expect(details?.querySelector('a[href="/report?itemId=item-report"]')).toBeNull();
     expect(details?.querySelector('a[href^="https://forms.office.com"]')).toBeNull();
   });
 

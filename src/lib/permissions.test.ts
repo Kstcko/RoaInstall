@@ -103,6 +103,12 @@ describe("resolvePermissions", () => {
     ])).toEqual([]);
   });
 
+  it("grants Intern jobs.view by default so an assigned Assistant Intern can open Reports", () => {
+    expect(resolvePermissions("intern", [])).toEqual(
+      expect.arrayContaining(["jobs.view", "progress.view"]),
+    );
+  });
+
   it("preserves administrator system permissions while hard-denying technical operations", () => {
     const permissions = [
       { role: "admin", code: "users.manage" as PermissionCode, allowed: 0, overrideAllowed: 0 },
@@ -152,7 +158,7 @@ describe("resolvePermissions", () => {
       { role: "intern", code: "trash.view", allowed: 1 },
       { role: "intern", code: "progress.create", allowed: 1 },
       { role: "intern", code: "progress.change_status", allowed: 1 },
-    ])).toEqual(["progress.view", "dashboard.view", "jobs.view"]);
+    ])).toEqual(["jobs.view", "progress.view", "dashboard.view"]);
 
     expect(resolvePermissions("store", [
       { role: "store", code: "jobs.update", allowed: 1 },
@@ -193,7 +199,7 @@ describe("resolvePermissions", () => {
     ]);
     expect(isRolePermissionGrantedByDefault("technician", "jobs.view")).toBe(true);
     expect(isRolePermissionGrantedByDefault("technician", "jobs.update")).toBe(false);
-    expect(resolvePermissions("intern", [])).toEqual(["progress.view"]);
+    expect(resolvePermissions("intern", [])).toEqual(["jobs.view", "progress.view"]);
     expect(resolvePermissions("store", [])).toEqual([]);
     expect(resolvePermissions("user", [])).toEqual([]);
     expect(isRolePermissionGrantedByDefault("store", "progress.create")).toBe(false);
@@ -295,7 +301,7 @@ describe("resolvePermissions", () => {
       { role: "intern", code: "progress.create", allowed: 1, overrideAllowed: 1 },
       { role: "intern", code: "jobs.update", allowed: 1, overrideAllowed: 1 },
       { role: "intern", code: "progress.view", allowed: 0, overrideAllowed: null },
-    ])).toEqual(["progress.view"]);
+    ])).toEqual(["jobs.view", "progress.view"]);
   });
 
   it.each(["admin", "store", "user"] as const)(

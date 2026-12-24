@@ -85,7 +85,7 @@ describe("saveItemAssignment", () => {
     }, "actor-1");
 
     expect(execute).toHaveBeenCalledWith(
-      "UPDATE install_job_items SET status='waiting',updated_by=? WHERE id=? AND deleted_at IS NULL",
+      "UPDATE install_job_items SET status='waiting',updated_by=? WHERE id=? AND deleted_at IS NULL AND status<>'done'",
       ["actor-1", "item-1"],
     );
   });
@@ -104,7 +104,7 @@ describe("saveItemAssignment", () => {
     }, "actor-1");
 
     expect(execute).not.toHaveBeenCalledWith(
-      "UPDATE install_job_items SET status='waiting',updated_by=? WHERE id=? AND deleted_at IS NULL",
+      "UPDATE install_job_items SET status='waiting',updated_by=? WHERE id=? AND deleted_at IS NULL AND status<>'done'",
       expect.anything(),
     );
   });

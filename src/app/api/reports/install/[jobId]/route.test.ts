@@ -3,6 +3,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 const mocks = vi.hoisted(() => ({
   getCurrentUser: vi.fn(),
   getDatabase: vi.fn(),
+  execute: vi.fn(),
   connection: {
     beginTransaction: vi.fn(),
     execute: vi.fn(),
@@ -28,16 +29,67 @@ describe("PATCH /api/reports/install/[jobId]", () => {
   beforeEach(() => {
     vi.clearAllMocks();
     mocks.getCurrentUser.mockResolvedValue({ id: userId, role: "admin" });
-    mocks.getDatabase.mockReturnValue({ getConnection: vi.fn(async () => mocks.connection) });
+    mocks.getDatabase.mockReturnValue({
+      execute: mocks.execute,
+      getConnection: vi.fn(async () => mocks.connection),
+    });
     mocks.requirePermission.mockResolvedValue(undefined);
     mocks.writeAuditLog.mockResolvedValue(undefined);
     mocks.validateCsrfToken.mockResolvedValue(true);
     mocks.connection.execute.mockReset();
+    mocks.execute.mockReset();
+  });
+
+  it("allows Intern Assistant to view a Report session for a completed S/N", async () => {
+    mocks.getCurrentUser.mockResolvedValue({ id: userId, role: "intern" });
+    mocks.execute.mockResolvedValue([[
+      {
+        itemId,
+        itemStatus: "done",
+        assistantAssigneeId: userId,
+        mainAssigneeId: "55555555-5555-4555-8555-555555555555",
+        submittedBy: "55555555-5555-4555-8555-555555555555",
+      },
+    ], []]);
+
+    const { GET } = await import("@/app/api/reports/install/[jobId]/route");
+    const response = await GET(
+      new Request(`http://localhost/api/reports/install/${itemId}`),
+      { params: Promise.resolve({ jobId: itemId }) },
+    );
+
+    expect(response.status).toBe(200);
+    expect(mocks.execute.mock.calls[0][0]).toContain("i.status AS itemStatus");
+    expect(mocks.execute.mock.calls[0][1]).toEqual([itemId]);
+  });
+
+  it.each([
+    ["Main Technician only", { itemStatus: "done", mainAssigneeId: userId, assistantAssigneeId: null }],
+    ["no assignment", { itemStatus: "done", mainAssigneeId: null, assistantAssigneeId: null }],
+    ["S/N not done", { itemStatus: "progress", mainAssigneeId: null, assistantAssigneeId: userId }],
+  ])("rejects Intern Report session access for %s", async (_label, assignment) => {
+    mocks.getCurrentUser.mockResolvedValue({ id: userId, role: "intern" });
+    mocks.execute.mockResolvedValue([[
+      {
+        itemId,
+        submittedBy: userId,
+        supervisorId: userId,
+        ...assignment,
+      },
+    ], []]);
+
+    const { GET } = await import("@/app/api/reports/install/[jobId]/route");
+    const response = await GET(
+      new Request(`http://localhost/api/reports/install/${itemId}`),
+      { params: Promise.resolve({ jobId: itemId }) },
+    );
+
+    expect(response.status).toBe(403);
   });
 
   it("marks a report submitted only after an administrator supplies a reference", async () => {
     mocks.connection.execute
-      .mockResolvedValueOnce([[{ id: "session-1", status: "pending" }], []])
+      .mockResolvedValueOnce([[{ id: "session-1", status: "pending", itemStatus: "done", assistantAssigneeId: null }], []])
       .mockResolvedValueOnce([{ affectedRows: 1 }, []]);
 
     const { PATCH } = await import("@/app/api/reports/install/[jobId]/route");
@@ -123,7 +175,7 @@ describe("PATCH /api/reports/install/[jobId]", () => {
       body: JSON.stringify({ responseReference: "response-123" }),
     }), { params: Promise.resolve({ jobId: itemId }) });
 
-    expect(response.status).toBe(403);
+    expect(response.status).toBe(409);
     expect(mocks.connection.rollback).toHaveBeenCalledOnce();
     expect(mocks.connection.commit).not.toHaveBeenCalled();
   });

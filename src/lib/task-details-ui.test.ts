@@ -272,17 +272,11 @@ describe("Read-only SO details UI", () => {
     );
     expect(report?.textContent).toBe("Report");
     expect(report?.href).toBe(taskDetailsUI.reportFormUrl);
-    expect(dom.window.document.querySelector(
-      ".s-task-details-item-actions a[href='/report?itemId=item-1']",
-    )).not.toBeNull();
 
     const unauthorized = (_record: typeof task, item: typeof task.items[number]) =>
-      taskDetailsUI.canOpenReportForm(_record, item, { id: "other-user", role: "technician" });
+      taskDetailsUI.canOpenReportForm(_record, item, { id: "other-user", role: "store" });
     dom.window.document.getElementById("taskDetailsContent")!.innerHTML =
       taskDetailsUI.renderDetails(taskWithStatus, undefined, unauthorized);
-    expect(dom.window.document.querySelector(
-      ".s-task-details-item-actions a[href='/report?itemId=item-1']",
-    )).toBeNull();
     expect(dom.window.document.querySelector(".s-task-details-report-cell .s-report-link")).toBeNull();
     expect(dom.window.document.querySelector(".s-task-details-report-cell")?.textContent).toContain("-");
     },
@@ -321,9 +315,6 @@ describe("Read-only SO details UI", () => {
     dom.window.document.getElementById("taskDetailsContent")!.innerHTML =
       taskDetailsUI.renderDetails(completedTask, undefined, reportEligibility);
     expect(dom.window.document.querySelector(".s-task-details-report-cell .s-report-link")).toBeNull();
-    expect(dom.window.document.querySelector(
-      ".s-task-details-item-actions a[href='/report?itemId=item-1']",
-    )).toBeNull();
   });
 
   it("does not render the external Forms action without an eligibility check", () => {
@@ -354,7 +345,7 @@ describe("Read-only SO details UI", () => {
       .toBe("Report");
   });
 
-  it("adds the existing Report page for each completed S/N", () => {
+  it("does not add a duplicate Report page link for completed S/N", () => {
     const { taskDetailsUI } = createHarness();
     const taskDetails = taskDetailsUI.renderDetails(task);
     expect(taskDetails).toContain('data-job-history="job-1"');
@@ -367,7 +358,8 @@ describe("Read-only SO details UI", () => {
     const reportEligibility = (_record: typeof task, item: typeof task.items[number]) =>
       taskDetailsUI.canOpenReportForm(_record, item, { id: "current-user", role: "technician" });
     const details = taskDetailsUI.renderDetails(completedTask, undefined, reportEligibility);
-    expect(details).toContain('href="/report?itemId=item-1"');
+    expect(details).not.toContain('href="/report?itemId=item-1"');
+    expect(details).toContain('s-task-details-report-link');
   });
 
   it("renders per-S/N assignment controls only when supplied by an authorized caller", () => {
@@ -530,9 +522,7 @@ describe("Read-only SO details UI", () => {
     expect(dom.window.document.querySelector(
       ".s-task-details-report-cell a.s-report-link",
     )?.textContent).toBe("Report");
-    expect(dom.window.document.querySelector(
-      ".s-task-details-item-actions a[href='/report?itemId=item-1']",
-    )).not.toBeNull();
+    expect(dom.window.document.querySelector(".s-task-details-report-cell .s-report-link")).not.toBeNull();
   });
 
   it.each(["admin", "store", "user", "head_technician", "technician", "intern"])(
@@ -570,8 +560,7 @@ describe("Read-only SO details UI", () => {
     );
     dom.window.document.getElementById("taskDetailsContent")!.innerHTML = details;
 
-    expect(dom.window.document.querySelector("#taskDetailsContent a[href='/report?itemId=item-1']"))
-      .not.toBeNull();
+    expect(dom.window.document.querySelector("#taskDetailsContent a[href='/report?itemId=item-1']")).toBeNull();
     expect(dom.window.document.querySelector("#taskDetailsContent .s-task-details-report-cell .s-report-link"))
       .not.toBeNull();
     expect(dom.window.document.querySelector("#taskDetailsContent a[href*='edit=']")).toBeNull();

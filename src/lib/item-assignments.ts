@@ -206,7 +206,7 @@ export async function saveItemAssignment(
   );
   if (mainChanged) {
     await connection.execute(
-      "UPDATE install_job_items SET status='waiting',updated_by=? WHERE id=? AND deleted_at IS NULL",
+      "UPDATE install_job_items SET status='waiting',updated_by=? WHERE id=? AND deleted_at IS NULL AND status<>'done'",
       [actorId, itemId],
     );
   }

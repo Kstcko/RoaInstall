@@ -148,7 +148,7 @@ const roleDefaultPermissions: Partial<Record<RoleCode, ReadonlySet<PermissionCod
     "progress.change_status",
     "jobs.change_status",
   ]),
-  intern: new Set(["progress.view"]),
+  intern: new Set(["jobs.view", "progress.view"]),
 };
 
 export function isSupportedRoleCode(role: string): role is RoleCode {

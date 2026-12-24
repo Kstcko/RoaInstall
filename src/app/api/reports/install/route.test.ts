@@ -34,6 +34,7 @@ describe("/api/reports/install", () => {
       execute: mocks.execute,
       getConnection: vi.fn(async () => mocks.connection),
     });
+    mocks.execute.mockReset();
     mocks.requirePermission.mockResolvedValue(undefined);
     mocks.writeAuditLog.mockResolvedValue(undefined);
     mocks.validateCsrfToken.mockResolvedValue(true);
@@ -52,6 +53,7 @@ describe("/api/reports/install", () => {
     expect(await response.json()).toEqual({ reports: [{ id: "visible-report" }] });
     expect(mocks.execute).toHaveBeenCalledOnce();
     expect(mocks.execute.mock.calls[0][0]).toContain("AND ia.assistant_assignee_id=?");
+    expect(mocks.execute.mock.calls[0][0]).toContain("AND i.status='done'");
     expect(mocks.execute.mock.calls[0][0]).not.toContain("rs.submitted_by=?");
     expect(mocks.execute.mock.calls[0][1]).toEqual([userId]);
   });
@@ -192,7 +194,8 @@ describe("/api/reports/install", () => {
 
   it("rejects Intern opening a Forms session when assigned only as Main Technician", async () => {
     mocks.getCurrentUser.mockResolvedValue({ id: userId, role: "intern" });
-    mocks.connection.execute.mockResolvedValueOnce([[
+    mocks.connection.execute
+      .mockResolvedValueOnce([[
       {
         serialNumber: "SN-001",
         itemName: "Device",
@@ -203,7 +206,9 @@ describe("/api/reports/install", () => {
         mainAssigneeId: userId,
         assistantAssigneeId: null,
       },
-    ], []]);
+    ], []])
+      .mockResolvedValueOnce([[], []])
+      .mockResolvedValueOnce([{ affectedRows: 1 }, []]);
     const { POST } = await import("@/app/api/reports/install/route");
 
     const response = await POST(new Request("http://localhost/api/reports/install", {
@@ -218,19 +223,23 @@ describe("/api/reports/install", () => {
     expect(mocks.connection.commit).not.toHaveBeenCalled();
   });
 
-  it("rejects a user without an assignment or supervisory relationship to the S/N", async () => {
-    mocks.connection.execute.mockResolvedValueOnce([[
-      {
-        serialNumber: "SN-001",
-        itemName: "Device",
-        jobNumber: "JOB-001",
-        supervisorId: null,
-        itemStatus: "done",
-        jobDeletedAt: null,
-        mainAssigneeId: null,
-        assistantAssigneeId: null,
-      },
-    ], []]);
+  it("allows a Technician to open a done S/N Report without assignment or supervisory relation", async () => {
+    mocks.getCurrentUser.mockResolvedValue({ id: userId, role: "technician" });
+    mocks.connection.execute
+      .mockResolvedValueOnce([[
+        {
+          serialNumber: "SN-001",
+          itemName: "Device",
+          jobNumber: "JOB-001",
+          supervisorId: null,
+          itemStatus: "done",
+          jobDeletedAt: null,
+          mainAssigneeId: null,
+          assistantAssigneeId: null,
+        },
+      ], []])
+      .mockResolvedValueOnce([[], []])
+      .mockResolvedValueOnce([{ affectedRows: 1 }, []]);
     const { POST } = await import("@/app/api/reports/install/route");
 
     const response = await POST(new Request("http://localhost/api/reports/install", {
@@ -239,14 +248,12 @@ describe("/api/reports/install", () => {
       body: JSON.stringify({ itemId, formUrl }),
     }));
 
-    expect(response.status).toBe(403);
-    expect(mocks.connection.rollback).toHaveBeenCalledOnce();
-    expect(mocks.connection.execute).toHaveBeenCalledOnce();
-    expect(mocks.connection.commit).not.toHaveBeenCalled();
+    expect(response.status).toBe(201);
+    expect(mocks.connection.commit).toHaveBeenCalledOnce();
   });
 
-  it.each(["admin", "store", "head_technician", "technician", "user"])(
-    "allows %s to open a report for an eligible completed S/N via the action endpoint",
+  it.each(["admin", "head_technician", "technician"])(
+    "allows %s to open a report for an eligible completed S/N regardless of assignment",
     async (role) => {
       mocks.getCurrentUser.mockResolvedValue({ id: userId, role });
       mocks.connection.execute
@@ -277,6 +284,17 @@ describe("/api/reports/install", () => {
       expect(mocks.connection.commit).toHaveBeenCalledOnce();
     },
   );
+
+  it.each(["store", "user"])("rejects %s from opening an eligible completed S/N Report", async (role) => {
+    mocks.getCurrentUser.mockResolvedValue({ id: userId, role });
+    const { POST } = await import("@/app/api/reports/install/route");
+    const response = await POST(new Request("http://localhost/api/reports/install", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ itemId, formUrl }),
+    }));
+    expect(response.status).toBe(403);
+  });
 
   it("rejects non-Microsoft Forms URLs before opening a database connection", async () => {
     const { POST } = await import("@/app/api/reports/install/route");

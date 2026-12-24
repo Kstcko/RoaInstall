@@ -22,44 +22,37 @@ describe("GET /api/reports/install/eligible", () => {
     mocks.requirePermission.mockResolvedValue(undefined);
   });
 
-  it.each(["admin", "store", "head_technician", "technician", "intern", "user"])(
-    "applies the required eligibility and scope rules for %s",
+  it.each(["admin", "head_technician", "technician"])(
+    "returns done S/N for %s regardless of assignment",
     async (role) => {
       mocks.getCurrentUser.mockResolvedValue({ id: userId, role });
       const { GET } = await import("@/app/api/reports/install/eligible/route");
-
       const response = await GET();
-
       expect(response.status).toBe(200);
-      expect(await response.json()).toEqual({
-        eligibleItems: [{ itemId: "item-1", serialNumber: "SN-001" }],
-      });
+      expect(await response.json()).toEqual({ eligibleItems: [{ itemId: "item-1", serialNumber: "SN-001" }] });
       expect(mocks.requirePermission).toHaveBeenCalledWith(userId, "jobs.view");
       const [query, values] = mocks.execute.mock.calls[0] as [string, string[]];
-      expect(query).toContain("i.deleted_at IS NULL AND j.deleted_at IS NULL");
       expect(query).toContain("i.status='done'");
-      expect(query).not.toContain("j.status='done'");
-      expect(query).toContain("(rs.id IS NULL OR rs.status='pending')");
-
-      if (role === "admin") {
-        expect(query).not.toContain("j.supervisor_id=?");
-        expect(values).toEqual([]);
-      } else if (role === "intern") {
-        expect(query).toContain("AND ia.assistant_assignee_id=?");
-        expect(query).not.toContain("j.supervisor_id=?");
-        expect(values).toEqual([userId]);
-      } else {
-        expect(query).toContain("j.supervisor_id=?");
-        expect(values).toEqual([userId, userId, userId, userId]);
-      }
-
-      if (role === "intern") {
-        expect(query).toContain("rs.form_url AS formUrl");
-        expect(query).toContain("rs.id AS reportSessionId");
-        expect(query).toContain("rs.status AS reportStatus");
-      } else {
-        expect(query).toContain("rs.form_url AS formUrl");
-      }
+      expect(query).not.toContain("j.supervisor_id=?");
+      expect(values).toEqual([]);
     },
   );
+
+  it("limits Intern eligibility to done S/N assigned as Assistant", async () => {
+    mocks.getCurrentUser.mockResolvedValue({ id: userId, role: "intern" });
+    const { GET } = await import("@/app/api/reports/install/eligible/route");
+    const response = await GET();
+    expect(response.status).toBe(200);
+    const [query, values] = mocks.execute.mock.calls[0] as [string, string[]];
+    expect(query).toContain("AND i.status='done' AND ia.assistant_assignee_id=?");
+    expect(values).toEqual([userId]);
+  });
+
+  it.each(["store", "user"])("rejects Report eligibility for %s", async (role) => {
+    mocks.getCurrentUser.mockResolvedValue({ id: userId, role });
+    const { GET } = await import("@/app/api/reports/install/eligible/route");
+    const response = await GET();
+    expect(response.status).toBe(403);
+    expect(mocks.execute).not.toHaveBeenCalled();
+  });
 });

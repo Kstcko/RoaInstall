@@ -22,8 +22,7 @@ document.addEventListener('DOMContentLoaded', async () => {
   const sessionsList = document.getElementById('reportSessions');
   let items = [];
   let activeItemId = '';
-  let isAdmin = false;
-  let isIntern = false;
+  let isReporter = false;
 
   const request = async (action, data = {}) => {
     let response;
@@ -88,8 +87,8 @@ document.addEventListener('DOMContentLoaded', async () => {
       successMessage.textContent = `S/N ${result.serialNumber} มีสถานะ “รอตรวจสอบการส่ง” การเปิดฟอร์มไม่ใช่หลักฐานว่าส่งสำเร็จ`;
       successPanel.hidden = false;
       confirmSection.hidden = false;
-      confirmButton.hidden = !isAdmin && !isIntern;
-      confirmMessage.textContent = isAdmin || isIntern
+      confirmButton.hidden = !isReporter;
+      confirmMessage.textContent = isReporter
         ? 'กรอก Reference หลังตรวจสอบคำตอบใน Microsoft Forms แล้วเท่านั้น'
         : 'รอผู้ดูแลตรวจสอบและยืนยันผลหลังได้รับ Reference';
       message.textContent = popup ? '' : 'บันทึก session แล้ว แต่เบราว์เซอร์บล็อกหน้าต่างใหม่ กรุณาอนุญาต popup แล้วลองอีกครั้ง';
@@ -133,11 +132,10 @@ document.addEventListener('DOMContentLoaded', async () => {
       throw new Error('ข้อมูลรายการ S/N สำหรับ Report ไม่ถูกต้อง');
     }
     items = result.items;
-    isAdmin = session.user?.role === 'admin';
-    isIntern = session.user?.role === 'intern';
+    isReporter = ["admin", "head_technician", "technician", "intern"].includes(session.user?.role);
     form.hidden = false;
     successPanel.hidden = true;
-    confirmSection.hidden = !isAdmin && !isIntern;
+    confirmSection.hidden = !isReporter;
     renderSessions(reportList.reports);
     taskSelect.replaceChildren(new Option('เลือกรายการ S/N ที่ติดตั้งเสร็จแล้ว', ''));
     items.forEach(item => {
