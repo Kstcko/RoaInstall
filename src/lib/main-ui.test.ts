@@ -62,7 +62,7 @@ describe("UI asset references", () => {
       ["/js/core/app-shell.js", "20261222-4"],
       ["/js/core/dashboard.js", "20261222-3"],
       ["/js/main.js", "20261224-5"],
-      ["/js/tasks/task-details-ui.js", "20261224-7"],
+      ["/js/tasks/task-details-ui.js", "20261224-8"],
       ["/js/tasks/task-store.js", "20261224-3"],
       ["/js/tasks/item-progress-ui.js", "20261224-2"],
       ["/js/profile.js", "20261222-3"],

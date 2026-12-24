@@ -384,7 +384,12 @@ describe("Read-only SO details UI", () => {
   it("shows a forward-only status dropdown for an assigned Technician", () => {
     const assignedTask = {
       ...task,
-      items: [{ ...task.items[0], assignedUserId: "current-user", status: "waiting" }],
+      items: [{
+        ...task.items[0],
+        assignedUserId: "current-user",
+        assistantUserId: "assigned-assistant",
+        status: "waiting",
+      }],
     };
     const { dom, taskDetailsUI } = createHarness({
       role: "technician",
@@ -419,6 +424,25 @@ describe("Read-only SO details UI", () => {
       .toContain("กรุณากำหนด Main Technician");
   });
 
+  it("requires an Assistant before showing the S/N status dropdown", () => {
+    const unassistedTask = {
+      ...task,
+      items: [{ ...task.items[0], assignedUserId: "current-user", assistantUserId: null }],
+    };
+    const { dom, taskDetailsUI } = createHarness({
+      role: "technician",
+      permissions: { "jobs.view": true, "tasks.change_status": true },
+      records: [unassistedTask],
+    });
+
+    dom.window.document.getElementById("taskDetailsContent")!.innerHTML =
+      taskDetailsUI.renderDetails(unassistedTask);
+
+    expect(dom.window.document.querySelector("[data-item-status-id]")).toBeNull();
+    expect(dom.window.document.querySelector(".s-task-details-status-feedback")?.textContent)
+      .toContain("กรุณากำหนด Assistant");
+  });
+
   it.each([
     ["user", "current-user"],
     ["technician", "another-user"],
@@ -438,7 +462,10 @@ describe("Read-only SO details UI", () => {
 
   it("updates the item status through the existing API and prevents duplicate changes while saving", async () => {
     let finishUpdate: ((result: { status: string }) => void) | undefined;
-    const statusTask = { ...task, items: [{ ...task.items[0], status: "waiting" }] };
+    const statusTask = {
+      ...task,
+      items: [{ ...task.items[0], assistantUserId: "assigned-assistant", status: "waiting" }],
+    };
     const { dom, store, taskDetailsUI } = createHarness({
       role: "head_technician",
       permissions: { "jobs.view": true, "tasks.change_status": true },
@@ -464,7 +491,10 @@ describe("Read-only SO details UI", () => {
   });
 
   it("rolls back the dropdown and announces API errors", async () => {
-    const statusTask = { ...task, items: [{ ...task.items[0], status: "waiting" }] };
+    const statusTask = {
+      ...task,
+      items: [{ ...task.items[0], assistantUserId: "assigned-assistant", status: "waiting" }],
+    };
     const { dom, store, taskDetailsUI } = createHarness({
       role: "head_technician",
       permissions: { "jobs.view": true, "tasks.change_status": true },
@@ -486,7 +516,12 @@ describe("Read-only SO details UI", () => {
   it("changes S/N to Done directly without opening a confirmation modal", async () => {
     const inProgressTask = {
       ...task,
-      items: [{ ...task.items[0], status: "progress", assignedUserId: "current-user" }],
+      items: [{
+        ...task.items[0],
+        status: "progress",
+        assignedUserId: "current-user",
+        assistantUserId: "assigned-assistant",
+      }],
     };
     const { dom, store, taskDetailsUI } = createHarness({
       role: "technician",
