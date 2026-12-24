@@ -1151,68 +1151,6 @@ document.addEventListener('DOMContentLoaded', async function () {
     document.dispatchEvent(new window.Event('task-details-refresh'));
   };
 
-  // ผูกการยืนยัน/ยกเลิกการเปลี่ยนสถานะกับ Task API
-  const prepareStatusForm = () => {
-    const dialog = document.getElementById('statusDialog');
-    const form = document.getElementById('statusForm');
-    const cancelButton = document.getElementById('cancelStatus');
-    const errorMessage = document.getElementById('statusError');
-    if (!dialog || !form || !cancelButton || !errorMessage) return;
-
-    // ปิดกล่องสถานะ ล้างค่า และโหลดรายการปัจจุบันอีกครั้ง
-    const closeDialog = () => {
-      dialog.hidden = true;
-      form.reset();
-      errorMessage.textContent = '';
-      delete form.dataset.taskId;
-      delete form.dataset.jobId;
-      delete form.dataset.itemId;
-      delete form.dataset.oldStatus;
-      delete form.dataset.newStatus;
-      TaskDetailsUI.configureStatusConfirmation(form);
-      showTasks();
-    };
-
-    cancelButton.addEventListener('click', closeDialog);
-    form.addEventListener('submit', async event => {
-      event.preventDefault();
-      errorMessage.textContent = '';
-      const submitButton = form.querySelector('button[type="submit"]');
-      const idleButtonText = submitButton.textContent;
-      submitButton.disabled = true;
-      submitButton.textContent = 'กำลังบันทึก...';
-
-      try {
-        if (form.dataset.itemId) {
-          if (!form.dataset.jobId) throw new Error('ไม่พบ SO ของรายการ S/N');
-          const credentials = TaskDetailsUI.getStatusCredentials(form);
-          const result = await TaskStore.updateItemStatus(
-            form.dataset.jobId,
-            form.dataset.itemId,
-            form.dataset.newStatus,
-            credentials,
-          );
-          if (result?.status !== form.dataset.newStatus) {
-            throw new Error('เซิร์ฟเวอร์ยืนยันสถานะล่าสุดไม่ถูกต้อง');
-          }
-          const task = tasksCache.find(item => String(item.id) === String(form.dataset.jobId));
-          const changedItem = task?.items?.find(item => String(item.id) === String(form.dataset.itemId));
-          if (changedItem) changedItem.status = result.status;
-          closeDialog();
-          return;
-        }
-        if (!form.dataset.taskId) throw new Error('ไม่พบ SO ที่ต้องการเปลี่ยนสถานะ');
-        await TaskStore.updateStatus(form.dataset.taskId, form.dataset.newStatus);
-        closeDialog();
-      } catch (error) {
-        errorMessage.textContent = error.message || 'เปลี่ยนสถานะไม่สำเร็จ กรุณาลองใหม่อีกครั้ง';
-      } finally {
-        submitButton.disabled = false;
-        submitButton.textContent = idleButtonText;
-      }
-    });
-  };
-
   // เตรียมฟอร์มงานโดยใช้ชื่อผู้แจ้งจากโปรไฟล์
   // เตรียมฟอร์มสร้าง/แก้ไขงาน เติมผู้แจ้งและตรวจสิทธิ์ก่อนบันทึก
   const prepareTaskForm = async () => {
@@ -1509,7 +1447,7 @@ document.addEventListener('DOMContentLoaded', async function () {
             : rawChangedAt;
           const changedAt = new Date(timestamp);
           const dateText = Number.isNaN(changedAt.getTime()) ? '-' : changedAt.toLocaleString('th-TH');
-          return `<li><strong>${escapeText(transition)}</strong><span>${escapeText(entry.changedBy || 'ไม่ทราบผู้ใช้')} • ${escapeText(dateText)}</span>${entry.reauthenticated ? '<small>ยืนยันตัวตนแล้ว</small>' : ''}</li>`;
+          return `<li><strong>${escapeText(transition)}</strong><span>${escapeText(entry.changedBy || 'ไม่ทราบผู้ใช้')} • ${escapeText(dateText)}</span></li>`;
         }).join('');
       } catch (error) {
         message.textContent = error.message || 'โหลดประวัติสถานะไม่สำเร็จ';
@@ -1641,7 +1579,6 @@ document.addEventListener('DOMContentLoaded', async function () {
   setupItemProgress();
   showTasks();
   prepareTaskForm();
-  prepareStatusForm();
   loadNotifications();
   window.setInterval(() => {
     if (!document.hidden) loadNotifications();

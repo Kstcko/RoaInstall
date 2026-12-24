@@ -11,17 +11,12 @@ const mocks = vi.hoisted(() => ({
     rollback: vi.fn(),
     release: vi.fn(),
   },
-  execute: vi.fn(),
-  verifyPassword: vi.fn(),
   requirePermission: vi.fn(),
   writeAuditLog: vi.fn(),
   validateCsrfToken: vi.fn(),
 }));
 
-vi.mock("@/lib/auth", () => ({
-  getCurrentUser: mocks.getCurrentUser,
-  verifyPassword: mocks.verifyPassword,
-}));
+vi.mock("@/lib/auth", () => ({ getCurrentUser: mocks.getCurrentUser }));
 vi.mock("@/lib/db", () => ({ getDatabase: mocks.getDatabase }));
 vi.mock("@/lib/permissions", () => ({ requirePermission: mocks.requirePermission }));
 vi.mock("@/lib/audit", () => ({ writeAuditLog: mocks.writeAuditLog }));
@@ -31,11 +26,11 @@ const actorId = "22222222-2222-4222-8222-222222222222";
 const jobId = "11111111-1111-4111-8111-111111111111";
 const itemId = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
 
-function createRequest(status = "progress", credentials: Record<string, string> = {}) {
+function createRequest(status: unknown = "progress") {
   return new Request(`http://localhost/api/jobs/${jobId}/items/${itemId}/status`, {
     method: "PATCH",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ status, ...credentials }),
+    body: JSON.stringify({ status }),
   });
 }
 
@@ -43,12 +38,11 @@ describe("PATCH /api/jobs/[jobId]/items/[itemId]/status authorization", () => {
   beforeEach(() => {
     vi.clearAllMocks();
     mocks.getCurrentUser.mockResolvedValue({ id: actorId, role: "technician" });
-    mocks.getDatabase.mockReturnValue({ execute: mocks.execute, getConnection: mocks.getConnection });
+    mocks.getDatabase.mockReturnValue({ getConnection: mocks.getConnection });
     mocks.getConnection.mockResolvedValue(mocks.connection);
     mocks.requirePermission.mockResolvedValue(undefined);
     mocks.writeAuditLog.mockResolvedValue(undefined);
     mocks.validateCsrfToken.mockResolvedValue(true);
-    mocks.verifyPassword.mockResolvedValue(true);
     mocks.connection.execute.mockResolvedValue([[
       {
         status: "waiting",
@@ -111,8 +105,7 @@ describe("PATCH /api/jobs/[jobId]/items/[itemId]/status authorization", () => {
     expect(mocks.connection.commit).toHaveBeenCalledOnce();
   });
 
-  it("returns the confirmed Done status after reauthentication", async () => {
-    mocks.execute.mockResolvedValue([[{ username: "test-user", password_hash: "hash" }], []]);
+  it("changes S/N to Done without credentials and records the status audit", async () => {
     mocks.connection.execute.mockImplementation(async (query: string) => {
       if (query.includes("SELECT id FROM install_jobs")) return [[{ id: jobId }], []];
       return [[{
@@ -125,14 +118,10 @@ describe("PATCH /api/jobs/[jobId]/items/[itemId]/status authorization", () => {
     });
 
     const { PATCH } = await import("@/app/api/jobs/[jobId]/items/[itemId]/status/route");
-    const response = await PATCH(
-      createRequest("done", { username: "test-user", password: "valid-password" }),
-      { params: Promise.resolve({ jobId, itemId }) },
-    );
+    const response = await PATCH(createRequest("done"), { params: Promise.resolve({ jobId, itemId }) });
 
     expect(response.status).toBe(200);
     expect(await response.json()).toEqual({ ok: true, status: "done" });
-    expect(mocks.verifyPassword).toHaveBeenCalledWith("valid-password", "hash");
     expect(mocks.connection.commit).toHaveBeenCalledOnce();
     expect(mocks.writeAuditLog).toHaveBeenCalledWith(
       mocks.connection,
@@ -140,22 +129,16 @@ describe("PATCH /api/jobs/[jobId]/items/[itemId]/status authorization", () => {
       "job.item_status_changed",
       "install_job_item",
       itemId,
-      { oldStatus: "progress", newStatus: "done", reauthenticated: true },
+      { oldStatus: "progress", newStatus: "done" },
     );
   });
 
-  it("rejects S/N completion with invalid credentials", async () => {
-    mocks.execute.mockResolvedValue([[{ username: "test-user", password_hash: "hash" }], []]);
-    mocks.verifyPassword.mockResolvedValue(false);
-
+  it("rejects an invalid S/N status", async () => {
     const { PATCH } = await import("@/app/api/jobs/[jobId]/items/[itemId]/status/route");
-    const response = await PATCH(
-      createRequest("done", { username: "test-user", password: "invalid-password" }),
-      { params: Promise.resolve({ jobId, itemId }) },
-    );
+    const response = await PATCH(createRequest("invalid"), { params: Promise.resolve({ jobId, itemId }) });
 
-    expect(response.status).toBe(401);
-    expect(mocks.verifyPassword).toHaveBeenCalledWith("invalid-password", "hash");
+    expect(response.status).toBe(400);
+    expect(mocks.validateCsrfToken).not.toHaveBeenCalled();
     expect(mocks.getConnection).not.toHaveBeenCalled();
   });
 
@@ -163,14 +146,30 @@ describe("PATCH /api/jobs/[jobId]/items/[itemId]/status authorization", () => {
     mocks.validateCsrfToken.mockResolvedValue(false);
 
     const { PATCH } = await import("@/app/api/jobs/[jobId]/items/[itemId]/status/route");
-    const response = await PATCH(
-      createRequest("done", { username: "test-user", password: "valid-password" }),
-      { params: Promise.resolve({ jobId, itemId }) },
-    );
+    const response = await PATCH(createRequest("done"), { params: Promise.resolve({ jobId, itemId }) });
 
     expect(response.status).toBe(403);
-    expect(mocks.verifyPassword).not.toHaveBeenCalled();
     expect(mocks.getConnection).not.toHaveBeenCalled();
+  });
+
+  it("rejects a backwards S/N status transition", async () => {
+    mocks.connection.execute.mockImplementation(async (query: string) => {
+      if (query.includes("SELECT id FROM install_jobs")) return [[{ id: jobId }], []];
+      return [[{
+        status: "waiting",
+        serialNumber: "SN-001",
+        itemName: "Device",
+        mainAssigneeId: actorId,
+        assistantAssigneeId: null,
+      }], []];
+    });
+
+    const { PATCH } = await import("@/app/api/jobs/[jobId]/items/[itemId]/status/route");
+    const response = await PATCH(createRequest("done"), { params: Promise.resolve({ jobId, itemId }) });
+
+    expect(response.status).toBe(409);
+    expect(mocks.connection.rollback).toHaveBeenCalledOnce();
+    expect(mocks.connection.commit).not.toHaveBeenCalled();
   });
 
   it("rejects S/N status changes without a session", async () => {

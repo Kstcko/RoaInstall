@@ -27,7 +27,7 @@ export async function GET(_request: Request, context: { params: Promise<{ jobId:
     if (!(jobs as { id: string }[]).length) return NextResponse.json({ error: "ไม่พบงาน" }, { status: 404 });
     const [history] = await db.execute(
       `SELECT l.id,l.old_status AS oldStatus,l.new_status AS newStatus,
-        l.created_at AS changedAt,FALSE AS reauthenticated,u.display_name AS changedBy
+        l.created_at AS changedAt,u.display_name AS changedBy
        FROM job_status_logs l JOIN users u ON u.id=l.changed_by
        WHERE l.job_id=? ORDER BY l.created_at DESC,l.id DESC`,
       [jobId],
@@ -112,7 +112,6 @@ export async function PATCH(request: Request, context: { params: Promise<{ jobId
         await writeAuditLog(connection, user.id, "job.status_changed", "install_job", jobId, {
           oldStatus: current.status,
           newStatus: next,
-          reauthenticated: false,
         });
       }
       await connection.commit();

@@ -64,6 +64,26 @@ describe("TaskStore status payloads", () => {
       { action: "updateStatus", data: { id: "job-1", status: "done" } },
     ]);
   });
+
+  it("sends only job, item, and status for S/N changes", async () => {
+    const calls: { action: string; data?: Record<string, unknown> }[] = [];
+    const tasks = vi.fn(async (action: string, data?: Record<string, unknown>) => {
+      calls.push({ action, data });
+      return {
+        ok: true,
+        json: async () => action === "permissions" ? { permissions: {} } : { ok: true },
+      };
+    });
+    const context = { AppApi: { tasks } };
+    runInNewContext(taskStoreSource, context);
+
+    await runInNewContext("TaskStore.updateItemStatus('job-1', 'item-1', 'done')", context);
+
+    expect(calls).toEqual([
+      { action: "permissions", data: {} },
+      { action: "updateItemStatus", data: { jobId: "job-1", itemId: "item-1", status: "done" } },
+    ]);
+  });
 });
 
 describe("TaskStore assignment payloads", () => {

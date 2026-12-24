@@ -261,15 +261,9 @@ const TaskStore = (() => {
     return request('updateItemProgressStatus', { jobId, itemId, progressId, status });
   }
 
-  async function updateItemStatus(jobId, itemId, status, credentials = {}) {
+  async function updateItemStatus(jobId, itemId, status) {
     await initialize();
-    return request('updateItemStatus', {
-      jobId,
-      itemId,
-      status,
-      username: credentials.username,
-      password: credentials.password
-    });
+    return request('updateItemStatus', { jobId, itemId, status });
   }
 
   function canManageItem(item, permission, user) {

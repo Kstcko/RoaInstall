@@ -68,16 +68,6 @@ const ItemProgressUI = (() => {
                 ${allowedStatuses.map(status => `<option value="${status}">${statusNames[status]}</option>`).join('')}
               </select>
             </div>
-            <div data-item-status-reauth hidden>
-              <div class="form-group">
-                <label for="itemStatusUsername">Username เพื่อยืนยัน</label>
-                <input id="itemStatusUsername" name="username" maxlength="80" autocomplete="username" disabled>
-              </div>
-              <div class="form-group">
-                <label for="itemStatusPassword">Password เพื่อยืนยัน</label>
-                <input id="itemStatusPassword" name="password" type="password" maxlength="256" autocomplete="current-password" disabled>
-              </div>
-            </div>
             <div class="s-status-actions">
               <button class="btn btn-primary" type="submit">บันทึกสถานะ</button>
             </div>
@@ -301,18 +291,6 @@ const ItemProgressUI = (() => {
     document.addEventListener('keydown', event => {
       if (event.key === 'Escape' && !dialog.hidden && !saving) closeDialog();
     });
-    dialog.addEventListener('change', event => {
-      const select = event.target.closest('[data-item-status-select]');
-      if (!select) return;
-      const reauth = dialog.querySelector('[data-item-status-reauth]');
-      if (!reauth) return;
-      const requiresReauth = select.value === 'done';
-      reauth.hidden = !requiresReauth;
-      reauth.querySelectorAll('input').forEach(input => {
-        input.disabled = !requiresReauth;
-        input.required = requiresReauth;
-      });
-    });
     dialog.addEventListener('submit', event => {
       const form = event.target;
       if (!(form instanceof HTMLFormElement)) return;
@@ -368,10 +346,7 @@ const ItemProgressUI = (() => {
         const status = form.elements.status.value;
         void submitMutation(
           form,
-          () => TaskStore.updateItemStatus(activeItem.jobId, activeItem.itemId, status, {
-            username: form.elements.username.value,
-            password: form.elements.password.value
-          }),
+          () => TaskStore.updateItemStatus(activeItem.jobId, activeItem.itemId, status),
           'เปลี่ยนสถานะ S/N สำเร็จ',
           async () => {
             activeItem.item.status = status;

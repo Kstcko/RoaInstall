@@ -133,28 +133,6 @@
       </div>
     </form>
   </div>
-  <div id="statusDialog" class="s-status-dialog" role="dialog" aria-modal="true" aria-labelledby="statusDialogTitle" hidden>
-    <form id="statusForm" class="s-status-form">
-      <h2 id="statusDialogTitle">ยืนยันการเปลี่ยนสถานะ</h2>
-      <p>ต้องการเปลี่ยนสถานะงานนี้ใช่หรือไม่</p>
-      <p id="statusError" class="s-status-error" role="alert" aria-live="polite"></p>
-      <div id="statusReauthFields" class="s-status-reauth" hidden>
-        <p class="s-status-reauth-note">การเปลี่ยนสถานะ S/N เป็น "เสร็จแล้ว" ต้องยืนยันชื่อผู้ใช้และรหัสผ่าน</p>
-        <div class="work-field">
-          <label for="statusUsername">ชื่อผู้ใช้</label>
-          <input id="statusUsername" name="username" type="text" autocomplete="username">
-        </div>
-        <div class="work-field">
-          <label for="statusPassword">รหัสผ่าน</label>
-          <input id="statusPassword" name="password" type="password" autocomplete="current-password">
-        </div>
-      </div>
-      <div class="s-status-actions">
-        <button id="cancelStatus" class="btn light-button" type="button">ยกเลิก</button>
-        <button class="btn btn-primary" type="submit">ยืนยัน</button>
-      </div>
-    </form>
-  </div>
   <div id="statusHistoryDialog" class="s-status-dialog" role="dialog" aria-modal="true" aria-labelledby="statusHistoryTitle" hidden>
     <section class="s-status-form" aria-live="polite">
       <h2 id="statusHistoryTitle">ประวัติสถานะงาน</h2>
@@ -205,16 +183,16 @@
       </div>
     </section>
   </div>
-  <script src="/js/api-compat.js?v=20261222-5"></script>
+  <script src="/js/api-compat.js?v=20261224-2"></script>
   <script src="/js/core/storage.js"></script>
   <script src="/js/core/auth.js"></script>
   <script src="/js/core/app-shell.js?v=20261222-4"></script>
   <script src="/js/core/dialogs.js?v=20261013-1"></script>
   <script src="/js/core/site-updates.js?v=20261123-1"></script>
-  <script src="/js/tasks/task-store.js?v=20261222-4"></script>
-  <script src="/js/tasks/task-details-ui.js?v=20261224-1"></script>
-  <script src="/js/tasks/item-progress-ui.js"></script>
+  <script src="/js/tasks/task-store.js?v=20261224-2"></script>
+  <script src="/js/tasks/task-details-ui.js?v=20261224-2"></script>
+  <script src="/js/tasks/item-progress-ui.js?v=20261224-2"></script>
   <script src="/js/core/dashboard.js?v=20261222-3"></script>
-  <script src="/js/main.js?v=20261224-1"></script>
+  <script src="/js/main.js?v=20261224-2"></script>
 </body>
 </html>

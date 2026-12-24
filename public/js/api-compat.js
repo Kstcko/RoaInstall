@@ -545,14 +545,9 @@
           { method: 'PATCH', body: JSON.stringify({ status: data.status }) }
         );
       case 'updateItemStatus': {
-        const body = { status: data.status };
-        if (data.status === 'done') {
-          body.username = data.username;
-          body.password = data.password;
-        }
         return await apiJson(
           `/api/jobs/${encodeURIComponent(data.jobId)}/items/${encodeURIComponent(data.itemId)}/status`,
-          { method: 'PATCH', body: JSON.stringify(body) }
+          { method: 'PATCH', body: JSON.stringify({ status: data.status }) }
         );
       }
       case 'notifications': {

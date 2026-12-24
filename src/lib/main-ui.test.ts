@@ -6,6 +6,8 @@ import { JSDOM } from "jsdom";
 import { describe, expect, it, vi } from "vitest";
 
 const mainSource = readFileSync(new URL("../../public/js/main.js", import.meta.url), "utf8");
+const taskDetailsSource = readFileSync(new URL("../../public/js/tasks/task-details-ui.js", import.meta.url), "utf8");
+const itemProgressSource = readFileSync(new URL("../../public/js/tasks/item-progress-ui.js", import.meta.url), "utf8");
 const loginCss = readFileSync(new URL("../../public/css/login.css", import.meta.url), "utf8");
 const publicRoot = fileURLToPath(new URL("../../public/", import.meta.url));
 function findHtmlFiles(directory: string): string[] {
@@ -56,11 +58,13 @@ describe("UI asset references", () => {
       ["/css/login.css", "3"],
       ["/css/services.css", "20261224-1"],
       ["/css/staff.css", "20261222-3"],
-      ["/js/api-compat.js", "20261222-5"],
+      ["/js/api-compat.js", "20261224-2"],
       ["/js/core/app-shell.js", "20261222-4"],
       ["/js/core/dashboard.js", "20261222-3"],
-      ["/js/main.js", "20261224-1"],
-      ["/js/tasks/task-details-ui.js", "20261224-1"],
+      ["/js/main.js", "20261224-2"],
+      ["/js/tasks/task-details-ui.js", "20261224-2"],
+      ["/js/tasks/task-store.js", "20261224-2"],
+      ["/js/tasks/item-progress-ui.js", "20261224-2"],
       ["/js/profile.js", "20261222-3"],
     ]);
     const expectedPageAssets: Record<string, string[]> = {
@@ -69,12 +73,15 @@ describe("UI asset references", () => {
         "/css/services.css",
         "/js/core/app-shell.js",
         "/js/core/dashboard.js",
+        "/js/api-compat.js",
+        "/js/tasks/task-store.js",
         "/js/tasks/task-details-ui.js",
+        "/js/tasks/item-progress-ui.js",
         "/js/main.js",
       ],
       "Staff.html": ["/css/staff.css", "/js/core/app-shell.js"],
       "Report.html": ["/js/core/app-shell.js"],
-      "Work.html": ["/js/core/app-shell.js", "/js/main.js"],
+      "Work.html": ["/js/api-compat.js", "/js/core/app-shell.js", "/js/tasks/task-store.js", "/js/main.js"],
       "Profile.html": ["/js/core/app-shell.js", "/js/profile.js"],
     };
     const foundAssets = new Set<string>();
@@ -104,6 +111,15 @@ describe("UI asset references", () => {
         ).toBe(true);
       }
     }
+  });
+
+  it("removes status re-authentication controls from the UI", () => {
+    const services = htmlPages.get("services.html");
+    if (!services) throw new Error("Services page was not found");
+    expect(services).not.toMatch(/id="statusDialog"|statusReauthFields|statusUsername|statusPassword|ยืนยันชื่อผู้ใช้และรหัสผ่าน/);
+    expect(mainSource).not.toMatch(/statusDialog|statusUsername|statusPassword|getStatusCredentials|reauthenticated/);
+    expect(taskDetailsSource).not.toMatch(/statusReauth|statusUsername|statusPassword|reauthentication|getStatusCredentials/);
+    expect(itemProgressSource).not.toMatch(/item-status-reauth|itemStatusUsername|itemStatusPassword|requiresReauth|elements\.username|elements\.password/);
   });
 
   it("applies one shared, responsive input style to the Login identifier and password", () => {

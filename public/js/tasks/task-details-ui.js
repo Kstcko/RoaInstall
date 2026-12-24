@@ -11,29 +11,6 @@ const TaskDetailsUI = (() => {
   };
   const reportFormUrl = 'https://forms.office.com/Pages/ResponsePage.aspx?id=2uUTEl7hvEuifzF4LivwD51sBwGMfQNOgirdMyiL2txUQ1FYSDBOSFA4VzY1SlU4TTM3TUhWQVZUTC4u&origin=QRCode';
 
-  const configureStatusConfirmation = form => {
-    const reauthFields = document.getElementById('statusReauthFields');
-    if (!reauthFields) return false;
-    const requiresReauthentication = Boolean(
-      form?.dataset.jobId && form.dataset.itemId && form.dataset.newStatus === 'done'
-    );
-    reauthFields.hidden = !requiresReauthentication;
-    reauthFields.querySelectorAll('input').forEach(input => {
-      input.value = '';
-      input.required = requiresReauthentication;
-      input.disabled = !requiresReauthentication;
-    });
-    return requiresReauthentication;
-  };
-
-  const getStatusCredentials = form => {
-    if (!form?.dataset.jobId || !form.dataset.itemId || form.dataset.newStatus !== 'done') return {};
-    return {
-      username: document.getElementById('statusUsername')?.value || '',
-      password: document.getElementById('statusPassword')?.value || ''
-    };
-  };
-
   const escapeText = value => String(value ?? '').replace(/[&<>'"]/g, character => ({
     '&': '&amp;',
     '<': '&lt;',
@@ -190,28 +167,6 @@ const TaskDetailsUI = (() => {
       const status = select.value;
       if (!task || !item || !previousStatus || status === previousStatus) return;
 
-      if (status === 'done') {
-        select.value = previousStatus;
-        const statusDialog = document.getElementById('statusDialog');
-        const statusForm = document.getElementById('statusForm');
-        if (!statusDialog || !statusForm) {
-          const feedback = select.nextElementSibling;
-          if (feedback) {
-            feedback.textContent = 'ไม่พบแบบฟอร์มยืนยันการเปลี่ยนสถานะ';
-            feedback.setAttribute('role', 'alert');
-          }
-          return;
-        }
-        statusForm.dataset.jobId = task.id;
-        statusForm.dataset.itemId = item.id;
-        statusForm.dataset.oldStatus = previousStatus;
-        statusForm.dataset.newStatus = status;
-        configureStatusConfirmation(statusForm);
-        statusDialog.hidden = false;
-        document.getElementById('statusUsername')?.focus();
-        return;
-      }
-
       const feedback = select.nextElementSibling;
       select.dataset.saving = 'true';
       select.disabled = true;
@@ -262,13 +217,7 @@ const TaskDetailsUI = (() => {
     });
   };
 
-  return {
-    renderAction,
-    renderDetails,
-    setup,
-    configureStatusConfirmation,
-    getStatusCredentials
-  };
+  return { renderAction, renderDetails, setup };
 })();
 
 window.TaskDetailsUI = TaskDetailsUI;

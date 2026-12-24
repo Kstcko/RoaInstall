@@ -73,7 +73,6 @@ describe("PATCH /api/jobs/[jobId]/status assignment authorization", () => {
       oldStatus: "waiting",
       newStatus: "progress",
       changedAt: "2026-01-01 10:00:00",
-      reauthenticated: false,
       changedBy: "Test User",
     }));
     mocks.getCurrentUser.mockResolvedValue({ id: actorId, role: "technician" });
@@ -305,7 +304,7 @@ describe("PATCH /api/jobs/[jobId]/status assignment authorization", () => {
       "job.status_changed",
       "install_job",
       jobId,
-      { oldStatus: "progress", newStatus: "done", reauthenticated: false },
+      { oldStatus: "progress", newStatus: "done" },
     );
   });
 

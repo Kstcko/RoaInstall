@@ -343,7 +343,7 @@ describe("legacy API compatibility adapter", () => {
     ]);
   });
 
-  it("maps S/N status changes and includes reauthentication only for done", async () => {
+  it("maps S/N status changes without forwarding credentials", async () => {
     const adapter = createAdapter([{ ok: true }, { ok: true }]);
     await adapter.api.tasks("updateItemStatus", {
       jobId: "job-1",
@@ -360,11 +360,7 @@ describe("legacy API compatibility adapter", () => {
 
     expect(adapter.calls.map(({ url, init }) => [url, init?.method, JSON.parse(String(init?.body))])).toEqual([
       ["/api/jobs/job-1/items/item-1/status", "PATCH", { status: "progress" }],
-      ["/api/jobs/job-1/items/item-1/status", "PATCH", {
-        status: "done",
-        username: "tech-user",
-        password: "test-password",
-      }],
+      ["/api/jobs/job-1/items/item-1/status", "PATCH", { status: "done" }],
     ]);
   });
 

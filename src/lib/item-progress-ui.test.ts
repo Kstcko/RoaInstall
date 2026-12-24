@@ -195,10 +195,7 @@ describe("Item Progress UI", () => {
     submit(dom, form);
     await settle();
 
-    expect(store.updateItemStatus).toHaveBeenCalledWith("job-1", "item-1", "progress", {
-      username: "",
-      password: "",
-    });
+    expect(store.updateItemStatus).toHaveBeenCalledWith("job-1", "item-1", "progress");
     expect(onItemStatusUpdated).toHaveBeenCalledOnce();
     expect(dom.window.document.querySelector(".s-item-current-status")?.textContent).toContain("กำลังดำเนินการ");
   });
@@ -305,23 +302,19 @@ describe("Item Progress UI", () => {
     expect(dom.window.document.getElementById("itemProgressMessage")?.getAttribute("role")).toBe("alert");
   });
 
-  it("requires reauthentication when an assigned Technician marks the S/N done", async () => {
+  it("marks the S/N done without credential fields or a confirmation step", async () => {
     const { dom, store } = createHarness({ role: "technician", itemStatus: "progress" });
     click(dom, "[data-item-progress]");
     await settle();
     const form = dom.window.document.querySelector("[data-item-status-form]") as HTMLFormElement;
     const status = field(form, "status") as HTMLSelectElement;
+    expect(form.querySelector('[name="username"], [name="password"]')).toBeNull();
     status.value = "done";
     status.dispatchEvent(new dom.window.Event("change", { bubbles: true }));
-    field(form, "username").value = "tech-user";
-    field(form, "password").value = "confirmed-password";
     submit(dom, form);
     await settle();
 
-    expect(store.updateItemStatus).toHaveBeenCalledWith("job-1", "item-1", "done", {
-      username: "tech-user",
-      password: "confirmed-password",
-    });
+    expect(store.updateItemStatus).toHaveBeenCalledWith("job-1", "item-1", "done");
     expect(dom.window.document.querySelector("[data-item-status-form]")).toBeNull();
   });
 
