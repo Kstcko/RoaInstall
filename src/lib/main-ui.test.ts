@@ -56,13 +56,13 @@ describe("UI asset references", () => {
   it("uses the current version for every changed UI asset referenced by public HTML", () => {
     const changedAssets = new Map([
       ["/css/login.css", "3"],
-      ["/css/services.css", "20261224-1"],
+      ["/css/services.css", "20261224-2"],
       ["/css/staff.css", "20261222-3"],
       ["/js/api-compat.js", "20261224-2"],
       ["/js/core/app-shell.js", "20261222-4"],
       ["/js/core/dashboard.js", "20261222-3"],
-      ["/js/main.js", "20261224-2"],
-      ["/js/tasks/task-details-ui.js", "20261224-2"],
+      ["/js/main.js", "20261224-3"],
+      ["/js/tasks/task-details-ui.js", "20261224-3"],
       ["/js/tasks/task-store.js", "20261224-2"],
       ["/js/tasks/item-progress-ui.js", "20261224-2"],
       ["/js/profile.js", "20261222-3"],

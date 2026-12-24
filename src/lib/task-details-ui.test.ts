@@ -86,6 +86,11 @@ function createHarness({
           item: typeof task.items[number],
         ) => boolean,
       ) => string;
+      renderSoReportAction: (
+        item: typeof task,
+        canOpenReportForm?: (record: typeof task, serialItem: typeof task.items[number]) => boolean,
+      ) => string;
+      reportFormUrl: string;
       setup: (options: {
         getTask: (id: string) => typeof task | undefined;
         onItemStatusUpdated?: () => Promise<void>;
@@ -246,6 +251,31 @@ describe("Read-only SO details UI", () => {
     };
 
     expect(taskDetailsUI.renderDetails(completedTask)).not.toContain("forms.office.com");
+  });
+
+  it("shows a Microsoft Forms Report button for an eligible completed SO only", () => {
+    const { dom, taskDetailsUI } = createHarness();
+    const canOpenReportForm = () => true;
+    const completedTask = {
+      ...task,
+      status: "done",
+      items: [{ ...task.items[0], status: "done" }],
+    };
+    const unfinishedTask = { ...completedTask, status: "progress" };
+
+    dom.window.document.getElementById("taskDetailsContent")!.innerHTML =
+      taskDetailsUI.renderDetails(unfinishedTask, undefined, canOpenReportForm);
+    expect(dom.window.document.querySelector(".s-task-details-status-value .s-report-link")).toBeNull();
+
+    dom.window.document.getElementById("taskDetailsContent")!.innerHTML =
+      taskDetailsUI.renderDetails(completedTask, undefined, canOpenReportForm);
+    const report = dom.window.document.querySelector<HTMLAnchorElement>(
+      ".s-task-details-status-value .s-report-link",
+    );
+    expect(report?.textContent).toBe("Report");
+    expect(report?.href).toBe(taskDetailsUI.reportFormUrl);
+    expect(report?.target).toBe("_blank");
+    expect(report?.rel).toBe("noopener noreferrer");
   });
 
   it("adds the existing Report page for each completed S/N", () => {

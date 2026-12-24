@@ -364,8 +364,11 @@ describe("legacy API compatibility adapter", () => {
     ]);
   });
 
-  it("changes SO status without including credentials in the request body", async () => {
-    const adapter = createAdapter([{ ok: true }]);
+  it("checks Main Technician assignment before sending an SO status change", async () => {
+    const adapter = createAdapter([
+      { job: { supervisorId: "main-technician-1" } },
+      { ok: true },
+    ]);
 
     await adapter.api.tasks("updateStatus", {
       id: "job-1",
@@ -377,12 +380,26 @@ describe("legacy API compatibility adapter", () => {
     expect(adapter.calls.map(({ url, init }) => [
       url,
       init?.method,
-      JSON.parse(String(init?.body)),
+      init?.body ? JSON.parse(String(init.body)) : undefined,
     ])).toEqual([
+      ["/api/jobs/job-1", "GET", undefined],
       ["/api/jobs/job-1/status", "PATCH", { status: "done" }],
     ]);
   });
 
+  it("blocks an SO status change in the client when Main Technician is missing", async () => {
+    const adapter = createAdapter([{ job: { supervisorId: null, assistant: "Assistant" } }]);
+
+    const response = await adapter.api.tasks("updateStatus", { id: "job-1", status: "progress" });
+
+    expect(response.status).toBe(409);
+    expect(await response.json()).toEqual({
+      message: "กรุณากำหนดช่างผู้รับผิดชอบก่อนเปลี่ยนสถานะงาน",
+    });
+    expect(adapter.calls.map(({ url, init }) => [url, init?.method])).toEqual([
+      ["/api/jobs/job-1", "GET"],
+    ]);
+  });
   it.each([
     ["head_technician", true],
     ["technician", false],

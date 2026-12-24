@@ -69,10 +69,18 @@ const TaskDetailsUI = (() => {
     `;
   };
 
+  const renderSoReportAction = (task, canOpenReportForm) => {
+    const items = Array.isArray(task.items) ? task.items : [];
+    if (task.status !== 'done' || typeof canOpenReportForm !== 'function' ||
+        !items.some(item => canOpenReportForm(task, item))) return '';
+    return `<a class="s-report-link s-task-details-report-link" href="${escapeText(reportFormUrl)}" target="_blank" rel="noopener noreferrer" aria-label="เปิด Report Form สำหรับ SO ${escapeText(task.taskId || task.id)}">Report</a>`;
+  };
+
   const renderDetails = (task, renderItemActions, canOpenReportForm = () => false) => {
     const canEdit = TaskStore.hasPermission('tasks.edit');
     const canViewProgress = TaskStore.hasPermission('progress.view');
     const items = Array.isArray(task.items) ? task.items : [];
+    const soReportAction = renderSoReportAction(task, canOpenReportForm);
     return `
       <section class="s-task-history-panel" aria-label="ประวัติสถานะ SO">
         <div>
@@ -89,7 +97,7 @@ const TaskDetailsUI = (() => {
         <div><dt>วันที่จัดส่ง</dt><dd>${escapeText(task.dueAt || '-')}</dd></div>
         <div><dt>ช่างผู้รับผิดชอบหลัก</dt><dd>${escapeText(task.technician || 'รอมอบหมาย')}</dd></div>
         <div><dt>ช่างช่วยเหลือ</dt><dd>${escapeText(task.installationAssistant || '-')}</dd></div>
-        <div><dt>สถานะ SO</dt><dd>${escapeText(statusNames[task.status] || 'ไม่ทราบสถานะ')}</dd></div>
+        <div><dt>สถานะ SO</dt><dd class="s-task-details-status-value"><span>${escapeText(statusNames[task.status] || 'ไม่ทราบสถานะ')}</span>${soReportAction}</dd></div>
       </dl>
       <section class="s-task-details-description">
         <h3>รายละเอียดงาน</h3>
@@ -217,7 +225,7 @@ const TaskDetailsUI = (() => {
     });
   };
 
-  return { renderAction, renderDetails, setup };
+  return { renderAction, renderDetails, renderSoReportAction, reportFormUrl, setup };
 })();
 
 window.TaskDetailsUI = TaskDetailsUI;

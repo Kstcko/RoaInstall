@@ -66,8 +66,15 @@ export async function PATCH(request: Request, context: { params: Promise<{ jobId
          FROM install_jobs j WHERE j.id=? AND j.deleted_at IS NULL FOR UPDATE`,
         [jobId],
       );
-      const current = (rows as { status: string; createdBy: string; supervisorId: string; jobNumber: string }[])[0];
+      const current = (rows as { status: string; createdBy: string; supervisorId: string | null; jobNumber: string }[])[0];
       if (!current) { await connection.rollback(); return NextResponse.json({ error: "ไม่พบงาน" }, { status: 404 }); }
+      if (current.status !== next && !current.supervisorId) {
+        await connection.rollback();
+        return NextResponse.json(
+          { error: "กรุณากำหนดช่างผู้รับผิดชอบก่อนเปลี่ยนสถานะงาน" },
+          { status: 409 },
+        );
+      }
       const [itemRows] = await connection.execute(
         `SELECT i.id,i.status,COALESCE(ia.main_assignee_id,i.assigned_user_id) AS mainAssigneeId,
           ia.assistant_assignee_id AS assistantAssigneeId

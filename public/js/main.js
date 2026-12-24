@@ -62,6 +62,19 @@ document.addEventListener('DOMContentLoaded', async function () {
 
   const dashboardUser = AppAuth.getCurrentUser();
   const dashboardApi = window.AppDashboard;
+  const canOpenReportForm = (task, item) => {
+    if (task.status !== 'done' || item.status !== 'done' || !dashboardUser || dashboardUser.role === 'intern') {
+      return false;
+    }
+    if (dashboardUser.role === 'admin') return true;
+
+    const userId = dashboardUser.id || dashboardUser.userId;
+    if (typeof userId !== 'string' || !userId) return false;
+    const matchesUser = value => typeof value === 'string' && value.toLowerCase() === userId.toLowerCase();
+    const isAssigned = matchesUser(item.assignedUserId) || matchesUser(item.assistantUserId);
+    const isSupervisor = dashboardUser.role === 'head_technician' && matchesUser(task.technicianId);
+    return isAssigned || isSupervisor;
+  };
   if (window.location.pathname === '/install' && window.location.hash === '#trash') {
     window.location.replace('/services#trash');
     return;
@@ -106,7 +119,7 @@ document.addEventListener('DOMContentLoaded', async function () {
             <td><button class="s-job-number" type="button" data-view-task="${escapeText(task.id)}" aria-label="เปิดรายละเอียด SO ${escapeText(task.taskId || task.id)}">${escapeText(task.taskId || task.id)}</button></td>
             <td>${escapeText(task.date || '-')}</td>
             <td>${escapeText(task.dueAt || '-')}</td>
-            <td><span class="s-job-status status-${escapeText(task.status)}">${escapeText(statusNames[task.status])}</span></td>
+            <td><div class="s-dashboard-status-cell"><span class="s-job-status status-${escapeText(task.status)}">${escapeText(statusNames[task.status])}</span>${window.TaskDetailsUI.renderSoReportAction(task, canOpenReportForm)}</div></td>
           </tr>
         `).join('') : '<tr><td colspan="4" class="s-table-empty">ยังไม่มี SO</td></tr>';
       }
@@ -1502,19 +1515,7 @@ document.addEventListener('DOMContentLoaded', async function () {
           `,
         };
       },
-      canOpenReportForm: (task, item) => {
-        if (task.status !== 'done' || item.status !== 'done' || !dashboardUser || dashboardUser.role === 'intern') {
-          return false;
-        }
-        if (dashboardUser.role === 'admin') return true;
-
-        const userId = dashboardUser.id || dashboardUser.userId;
-        if (typeof userId !== 'string' || !userId) return false;
-        const matchesUser = value => typeof value === 'string' && value.toLowerCase() === userId.toLowerCase();
-        const isAssigned = matchesUser(item.assignedUserId) || matchesUser(item.assistantUserId);
-        const isSupervisor = dashboardUser.role === 'head_technician' && matchesUser(task.technicianId);
-        return isAssigned || isSupervisor;
-      }
+      canOpenReportForm
     });
     content.addEventListener('change', async event => {
       const select = event.target.closest('[data-item-main-assignee], [data-item-assistant-assignee]');

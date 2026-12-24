@@ -628,6 +628,17 @@
   background: #ecfdf3;
 }
 
+.s-dashboard-status-cell {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: .45rem;
+}
+
+.s-dashboard-status-cell .s-report-link {
+  min-height: 36px;
+}
+
 .s-page .s-report-grid {
   grid-template-columns: repeat(3, minmax(0, 1fr));
 }
@@ -1213,6 +1224,13 @@
   color: #101828;
   font-size: .84rem;
   overflow-wrap: anywhere;
+}
+
+.s-page .s-task-details-status-value {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: .45rem;
 }
 
 .s-page .s-task-history-panel {

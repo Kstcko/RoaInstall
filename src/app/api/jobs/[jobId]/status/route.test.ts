@@ -358,7 +358,42 @@ describe("PATCH /api/jobs/[jobId]/status assignment authorization", () => {
     expect(mocks.connection.commit).not.toHaveBeenCalled();
   });
 
-  it("allows Head Technician with permission to change an unassigned SO", async () => {
+  it("rejects changing SO status when only Assistant is assigned", async () => {
+    mocks.getCurrentUser.mockResolvedValue({ id: actorId, role: "head_technician" });
+    mocks.connection.execute.mockImplementation(async (query: string) => {
+      if (query.includes("FROM install_jobs j WHERE j.id=? AND j.deleted_at IS NULL FOR UPDATE")) {
+        return [[{
+          status: "waiting",
+          createdBy: otherUserId,
+          supervisorId: null,
+          jobNumber: "JOB-001",
+        }], []];
+      }
+      if (query.includes("FROM install_job_items i")) {
+        return [[{
+          id: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+          status: "progress",
+          mainAssigneeId: null,
+          assistantAssigneeId: actorId,
+        }], []];
+      }
+      return [{ affectedRows: 1 }, []];
+    });
+    const { PATCH } = await import("@/app/api/jobs/[jobId]/status/route");
+
+    const response = await PATCH(createRequest("progress"), { params: Promise.resolve({ jobId }) });
+
+    expect(response.status).toBe(409);
+    expect(await response.json()).toEqual({ error: "กรุณากำหนดช่างผู้รับผิดชอบก่อนเปลี่ยนสถานะงาน" });
+    expect(mocks.connection.rollback).toHaveBeenCalledOnce();
+    expect(mocks.connection.commit).not.toHaveBeenCalled();
+    expect(mocks.connection.execute).not.toHaveBeenCalledWith(
+      expect.stringContaining("UPDATE install_jobs SET status"),
+      expect.anything(),
+    );
+  });
+
+  it("allows Head Technician with permission to change an assigned SO", async () => {
     mocks.getCurrentUser.mockResolvedValue({ id: actorId, role: "head_technician" });
     const { PATCH } = await import("@/app/api/jobs/[jobId]/status/route");
 

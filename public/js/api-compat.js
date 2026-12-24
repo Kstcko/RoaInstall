@@ -400,6 +400,12 @@
 
   // เปลี่ยนสถานะ SO โดยใช้ session และสิทธิ์ที่ API ตรวจสอบ
   async function updateStatus(data) {
+    const { job } = await apiJson(`/api/jobs/${encodeURIComponent(data.id)}`, { method: 'GET' });
+    if (!job || !job.supervisorId) {
+      const error = new Error('กรุณากำหนดช่างผู้รับผิดชอบก่อนเปลี่ยนสถานะงาน');
+      error.status = 409;
+      throw error;
+    }
     await apiJson(`/api/jobs/${data.id}/status`, {
       method: 'PATCH',
       body: JSON.stringify({ status: data.status })
