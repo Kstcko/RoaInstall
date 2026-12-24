@@ -11,6 +11,29 @@ const TaskDetailsUI = (() => {
   };
   const reportFormUrl = 'https://forms.office.com/Pages/ResponsePage.aspx?id=2uUTEl7hvEuifzF4LivwD51sBwGMfQNOgirdMyiL2txUQ1FYSDBOSFA4VzY1SlU4TTM3TUhWQVZUTC4u&origin=QRCode';
 
+  const configureStatusConfirmation = form => {
+    const reauthFields = document.getElementById('statusReauthFields');
+    if (!reauthFields) return false;
+    const requiresReauthentication = Boolean(
+      form?.dataset.jobId && form.dataset.itemId && form.dataset.newStatus === 'done'
+    );
+    reauthFields.hidden = !requiresReauthentication;
+    reauthFields.querySelectorAll('input').forEach(input => {
+      input.value = '';
+      input.required = requiresReauthentication;
+      input.disabled = !requiresReauthentication;
+    });
+    return requiresReauthentication;
+  };
+
+  const getStatusCredentials = form => {
+    if (!form?.dataset.jobId || !form.dataset.itemId || form.dataset.newStatus !== 'done') return {};
+    return {
+      username: document.getElementById('statusUsername')?.value || '',
+      password: document.getElementById('statusPassword')?.value || ''
+    };
+  };
+
   const escapeText = value => String(value ?? '').replace(/[&<>'"]/g, character => ({
     '&': '&amp;',
     '<': '&lt;',
@@ -183,14 +206,7 @@ const TaskDetailsUI = (() => {
         statusForm.dataset.itemId = item.id;
         statusForm.dataset.oldStatus = previousStatus;
         statusForm.dataset.newStatus = status;
-        const reauthFields = document.getElementById('statusReauthFields');
-        if (reauthFields) {
-          reauthFields.hidden = false;
-          reauthFields.querySelectorAll('input').forEach(input => {
-            input.required = true;
-            input.disabled = false;
-          });
-        }
+        configureStatusConfirmation(statusForm);
         statusDialog.hidden = false;
         document.getElementById('statusUsername')?.focus();
         return;
@@ -246,7 +262,13 @@ const TaskDetailsUI = (() => {
     });
   };
 
-  return { renderAction, renderDetails, setup };
+  return {
+    renderAction,
+    renderDetails,
+    setup,
+    configureStatusConfirmation,
+    getStatusCredentials
+  };
 })();
 
 window.TaskDetailsUI = TaskDetailsUI;

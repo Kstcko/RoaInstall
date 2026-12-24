@@ -1169,15 +1169,7 @@ document.addEventListener('DOMContentLoaded', async function () {
       delete form.dataset.itemId;
       delete form.dataset.oldStatus;
       delete form.dataset.newStatus;
-      const reauthFields = document.getElementById('statusReauthFields');
-      if (reauthFields) {
-        reauthFields.hidden = true;
-        reauthFields.querySelectorAll('input').forEach(input => {
-          input.required = false;
-          input.disabled = true;
-          input.value = '';
-        });
-      }
+      TaskDetailsUI.configureStatusConfirmation(form);
       showTasks();
     };
 
@@ -1191,13 +1183,9 @@ document.addEventListener('DOMContentLoaded', async function () {
       submitButton.textContent = 'กำลังบันทึก...';
 
       try {
-        const credentials = form.dataset.newStatus === 'done'
-          ? {
-            username: document.getElementById('statusUsername')?.value || '',
-            password: document.getElementById('statusPassword')?.value || ''
-          }
-          : {};
         if (form.dataset.itemId) {
+          if (!form.dataset.jobId) throw new Error('ไม่พบ SO ของรายการ S/N');
+          const credentials = TaskDetailsUI.getStatusCredentials(form);
           const result = await TaskStore.updateItemStatus(
             form.dataset.jobId,
             form.dataset.itemId,
@@ -1213,6 +1201,7 @@ document.addEventListener('DOMContentLoaded', async function () {
           closeDialog();
           return;
         }
+        if (!form.dataset.taskId) throw new Error('ไม่พบ SO ที่ต้องการเปลี่ยนสถานะ');
         await TaskStore.updateStatus(form.dataset.taskId, form.dataset.newStatus);
         closeDialog();
       } catch (error) {

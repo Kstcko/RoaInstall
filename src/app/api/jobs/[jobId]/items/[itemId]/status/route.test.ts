@@ -134,6 +134,54 @@ describe("PATCH /api/jobs/[jobId]/items/[itemId]/status authorization", () => {
     expect(await response.json()).toEqual({ ok: true, status: "done" });
     expect(mocks.verifyPassword).toHaveBeenCalledWith("valid-password", "hash");
     expect(mocks.connection.commit).toHaveBeenCalledOnce();
+    expect(mocks.writeAuditLog).toHaveBeenCalledWith(
+      mocks.connection,
+      actorId,
+      "job.item_status_changed",
+      "install_job_item",
+      itemId,
+      { oldStatus: "progress", newStatus: "done", reauthenticated: true },
+    );
+  });
+
+  it("rejects S/N completion with invalid credentials", async () => {
+    mocks.execute.mockResolvedValue([[{ username: "test-user", password_hash: "hash" }], []]);
+    mocks.verifyPassword.mockResolvedValue(false);
+
+    const { PATCH } = await import("@/app/api/jobs/[jobId]/items/[itemId]/status/route");
+    const response = await PATCH(
+      createRequest("done", { username: "test-user", password: "invalid-password" }),
+      { params: Promise.resolve({ jobId, itemId }) },
+    );
+
+    expect(response.status).toBe(401);
+    expect(mocks.verifyPassword).toHaveBeenCalledWith("invalid-password", "hash");
+    expect(mocks.getConnection).not.toHaveBeenCalled();
+  });
+
+  it("rejects S/N status changes when CSRF validation fails", async () => {
+    mocks.validateCsrfToken.mockResolvedValue(false);
+
+    const { PATCH } = await import("@/app/api/jobs/[jobId]/items/[itemId]/status/route");
+    const response = await PATCH(
+      createRequest("done", { username: "test-user", password: "valid-password" }),
+      { params: Promise.resolve({ jobId, itemId }) },
+    );
+
+    expect(response.status).toBe(403);
+    expect(mocks.verifyPassword).not.toHaveBeenCalled();
+    expect(mocks.getConnection).not.toHaveBeenCalled();
+  });
+
+  it("rejects S/N status changes without a session", async () => {
+    mocks.getCurrentUser.mockResolvedValue(null);
+
+    const { PATCH } = await import("@/app/api/jobs/[jobId]/items/[itemId]/status/route");
+    const response = await PATCH(createRequest(), { params: Promise.resolve({ jobId, itemId }) });
+
+    expect(response.status).toBe(401);
+    expect(mocks.requirePermission).not.toHaveBeenCalled();
+    expect(mocks.getConnection).not.toHaveBeenCalled();
   });
 
   it("allows a head technician with permission to change an unassigned item", async () => {

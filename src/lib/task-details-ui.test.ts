@@ -47,11 +47,12 @@ function createHarness({
       <div id="taskDetailsContent"></div>
       <button id="closeTaskDetails" type="button">ปิด</button>
     </div>
-    <div id="statusDialog" hidden>
+    <div id="statusDialog" class="s-status-dialog" hidden>
       <form id="statusForm">
-        <input id="statusUsername" name="username">
-        <input id="statusPassword" name="password">
-        <div id="statusReauthFields" hidden><input name="username"><input name="password"></div>
+        <div id="statusReauthFields" hidden>
+          <input id="statusUsername" name="username" required disabled>
+          <input id="statusPassword" name="password" type="password" required disabled>
+        </div>
       </form>
     </div>
     <div class="s-status-dialog" id="itemProgressDialog" hidden></div>
@@ -101,6 +102,8 @@ function createHarness({
           item: typeof task.items[number],
         ) => boolean;
       }) => void;
+      configureStatusConfirmation: (form: HTMLFormElement) => boolean;
+      getStatusCredentials: (form: HTMLFormElement) => { username?: string; password?: string };
     };
   }).TaskDetailsUI;
   taskDetailsUI.setup({
@@ -368,7 +371,7 @@ describe("Read-only SO details UI", () => {
     expect(select.nextElementSibling?.getAttribute("role")).toBe("alert");
   });
 
-  it("opens the existing reauthentication dialog before marking an item done", () => {
+  it("shows fresh required credentials only for an S/N completion", () => {
     const inProgressTask = {
       ...task,
       items: [{ ...task.items[0], status: "progress", assignedUserId: "current-user" }],
@@ -378,6 +381,10 @@ describe("Read-only SO details UI", () => {
       permissions: { "jobs.view": true, "tasks.change_status": true },
       records: [inProgressTask],
     });
+    const username = dom.window.document.getElementById("statusUsername") as HTMLInputElement;
+    const password = dom.window.document.getElementById("statusPassword") as HTMLInputElement;
+    username.value = "stale-user";
+    password.value = "stale-password";
     dom.window.document.getElementById("taskDetailsContent")!.innerHTML =
       taskDetailsUI.renderDetails(inProgressTask);
     const select = dom.window.document.querySelector("[data-item-status-id]") as HTMLSelectElement;
@@ -385,8 +392,42 @@ describe("Read-only SO details UI", () => {
     select.dispatchEvent(new dom.window.Event("change", { bubbles: true }));
 
     expect(dom.window.document.getElementById("statusDialog")?.hidden).toBe(false);
-    expect((dom.window.document.getElementById("statusForm") as HTMLFormElement).dataset.itemId).toBe("item-1");
+    const form = dom.window.document.getElementById("statusForm") as HTMLFormElement;
+    expect(form.dataset.jobId).toBe("job-1");
+    expect(form.dataset.itemId).toBe("item-1");
+    expect(dom.window.document.getElementById("statusReauthFields")?.hidden).toBe(false);
+    expect(username.required).toBe(true);
+    expect(username.disabled).toBe(false);
+    expect(username.value).toBe("");
+    expect(password.value).toBe("");
+    username.value = "tech-user";
+    password.value = "valid-password";
+    expect(taskDetailsUI.getStatusCredentials(form)).toEqual({
+      username: "tech-user",
+      password: "valid-password",
+    });
     expect(select.value).toBe("progress");
+  });
+
+  it("keeps credentials hidden and unread for an SO status confirmation", () => {
+    const { dom, taskDetailsUI } = createHarness();
+    const form = dom.window.document.getElementById("statusForm") as HTMLFormElement;
+    const username = dom.window.document.getElementById("statusUsername") as HTMLInputElement;
+    const password = dom.window.document.getElementById("statusPassword") as HTMLInputElement;
+    form.dataset.taskId = "job-1";
+    form.dataset.newStatus = "done";
+    username.value = "stale-user";
+    password.value = "stale-password";
+
+    expect(taskDetailsUI.configureStatusConfirmation(form)).toBe(false);
+    expect(dom.window.document.getElementById("statusReauthFields")?.hidden).toBe(true);
+    expect(username.required).toBe(false);
+    expect(username.disabled).toBe(true);
+    expect(username.value).toBe("");
+    expect(password.value).toBe("");
+    const getElementById = vi.spyOn(dom.window.document, "getElementById");
+    expect(taskDetailsUI.getStatusCredentials(form)).toEqual({});
+    expect(getElementById).not.toHaveBeenCalled();
   });
 
   it("lets Intern open the existing Report page without adding report mutation controls", () => {

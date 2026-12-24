@@ -1937,3 +1937,7 @@
     min-width: 520px;
   }
 }
+.s-status-dialog[hidden],
+.s-status-dialog [hidden] {
+  display: none !important;
+}

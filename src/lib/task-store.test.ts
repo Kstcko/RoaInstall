@@ -44,6 +44,28 @@ describe("TaskStore SO number suggestion", () => {
   });
 });
 
+describe("TaskStore status payloads", () => {
+  it("sends only the SO identifier and status for SO changes", async () => {
+    const calls: { action: string; data?: Record<string, unknown> }[] = [];
+    const tasks = vi.fn(async (action: string, data?: Record<string, unknown>) => {
+      calls.push({ action, data });
+      return {
+        ok: true,
+        json: async () => action === "permissions" ? { permissions: {} } : { ok: true },
+      };
+    });
+    const context = { AppApi: { tasks } };
+    runInNewContext(taskStoreSource, context);
+
+    await runInNewContext("TaskStore.updateStatus('job-1', 'done')", context);
+
+    expect(calls).toEqual([
+      { action: "permissions", data: {} },
+      { action: "updateStatus", data: { id: "job-1", status: "done" } },
+    ]);
+  });
+});
+
 describe("TaskStore assignment payloads", () => {
   const task = {
     id: "job-1",
