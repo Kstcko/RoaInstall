@@ -34,11 +34,13 @@ function createHarness({
   userId = "current-user",
   permissions = { "jobs.view": true, "progress.view": true },
   records = [task],
+  onItemStatusUpdated,
 }: {
   role?: string;
   userId?: string;
   permissions?: Record<string, boolean>;
   records?: typeof task[];
+  onItemStatusUpdated?: () => Promise<void>;
 } = {}) {
   const dom = new JSDOM(`
     <div id="taskList"></div>
@@ -109,6 +111,9 @@ function createHarness({
   }).TaskDetailsUI;
   taskDetailsUI.setup({
     getTask: id => records.find(record => String(record.id) === String(id)),
+    canOpenReportForm: (record, item) =>
+      taskDetailsUI.canOpenReportForm(record, item, { id: userId, role }),
+    onItemStatusUpdated,
   });
   return { dom, store, mutationCalls, role, taskDetailsUI };
 }
@@ -381,13 +386,13 @@ describe("Read-only SO details UI", () => {
       .toContain('data-item-assistant-assignee="item-1"');
   });
 
-  it("shows a forward-only status dropdown for an assigned Technician", () => {
+  it("shows a forward-only status dropdown for an assigned Technician without an Assistant", () => {
     const assignedTask = {
       ...task,
       items: [{
         ...task.items[0],
         assignedUserId: "current-user",
-        assistantUserId: "assigned-assistant",
+        assistantUserId: null,
         status: "waiting",
       }],
     };
@@ -424,25 +429,6 @@ describe("Read-only SO details UI", () => {
       .toContain("กรุณากำหนด Main Technician");
   });
 
-  it("requires an Assistant before showing the S/N status dropdown", () => {
-    const unassistedTask = {
-      ...task,
-      items: [{ ...task.items[0], assignedUserId: "current-user", assistantUserId: null }],
-    };
-    const { dom, taskDetailsUI } = createHarness({
-      role: "technician",
-      permissions: { "jobs.view": true, "tasks.change_status": true },
-      records: [unassistedTask],
-    });
-
-    dom.window.document.getElementById("taskDetailsContent")!.innerHTML =
-      taskDetailsUI.renderDetails(unassistedTask);
-
-    expect(dom.window.document.querySelector("[data-item-status-id]")).toBeNull();
-    expect(dom.window.document.querySelector(".s-task-details-status-feedback")?.textContent)
-      .toContain("กรุณากำหนด Assistant");
-  });
-
   it.each([
     ["user", "current-user"],
     ["technician", "another-user"],
@@ -464,7 +450,7 @@ describe("Read-only SO details UI", () => {
     let finishUpdate: ((result: { status: string }) => void) | undefined;
     const statusTask = {
       ...task,
-      items: [{ ...task.items[0], assistantUserId: "assigned-assistant", status: "waiting" }],
+      items: [{ ...task.items[0], assistantUserId: null, status: "waiting" }],
     };
     const { dom, store, taskDetailsUI } = createHarness({
       role: "head_technician",
@@ -493,7 +479,7 @@ describe("Read-only SO details UI", () => {
   it("rolls back the dropdown and announces API errors", async () => {
     const statusTask = {
       ...task,
-      items: [{ ...task.items[0], assistantUserId: "assigned-assistant", status: "waiting" }],
+      items: [{ ...task.items[0], assistantUserId: null, status: "waiting" }],
     };
     const { dom, store, taskDetailsUI } = createHarness({
       role: "head_technician",
@@ -520,16 +506,18 @@ describe("Read-only SO details UI", () => {
         ...task.items[0],
         status: "progress",
         assignedUserId: "current-user",
-        assistantUserId: "assigned-assistant",
+        assistantUserId: null,
       }],
     };
     const { dom, store, taskDetailsUI } = createHarness({
       role: "technician",
       permissions: { "jobs.view": true, "tasks.change_status": true },
       records: [inProgressTask],
+      onItemStatusUpdated: vi.fn(async () => {}),
     });
-    dom.window.document.getElementById("taskDetailsContent")!.innerHTML =
-      taskDetailsUI.renderDetails(inProgressTask);
+    dom.window.document.getElementById("taskList")!.innerHTML =
+      taskDetailsUI.renderAction(inProgressTask);
+    dom.window.document.querySelector<HTMLButtonElement>("[data-view-task]")!.click();
     const select = dom.window.document.querySelector("[data-item-status-id]") as HTMLSelectElement;
     select.value = "done";
     select.dispatchEvent(new dom.window.Event("change", { bubbles: true }));
@@ -539,6 +527,12 @@ describe("Read-only SO details UI", () => {
     expect(dom.window.document.getElementById("statusDialog")).toBeNull();
     expect(select.value).toBe("done");
     expect(select.dataset.currentStatus).toBe("done");
+    expect(dom.window.document.querySelector(
+      ".s-task-details-report-cell a.s-report-link",
+    )?.textContent).toBe("Report");
+    expect(dom.window.document.querySelector(
+      ".s-task-details-item-actions a[href='/report?itemId=item-1']",
+    )).not.toBeNull();
   });
 
   it.each(["admin", "store", "user", "head_technician", "technician", "intern"])(

@@ -61,8 +61,8 @@ describe("UI asset references", () => {
       ["/js/api-compat.js", "20261224-4"],
       ["/js/core/app-shell.js", "20261222-4"],
       ["/js/core/dashboard.js", "20261222-3"],
-      ["/js/main.js", "20261224-5"],
-      ["/js/tasks/task-details-ui.js", "20261224-8"],
+      ["/js/main.js", "20261224-6"],
+      ["/js/tasks/task-details-ui.js", "20261224-10"],
       ["/js/tasks/task-store.js", "20261224-3"],
       ["/js/tasks/item-progress-ui.js", "20261224-2"],
       ["/js/profile.js", "20261222-3"],
@@ -125,6 +125,7 @@ describe("UI asset references", () => {
   it("uses the shared Report eligibility for Dashboard and Task Details", () => {
     expect(mainSource).toContain("window.TaskDetailsUI.canOpenReportForm(task, item, dashboardUser)");
     expect(mainSource).toContain("window.TaskDetailsUI.renderSoReportAction(task, canOpenReportForm)");
+    expect(mainSource).toMatch(/window\.TaskDetailsUI\.setup\(\{[\s\S]*?canOpenReportForm,/);
     const reportEligibility = taskDetailsSource.match(
       /const canOpenReportForm = \(task, item, user\) => \{([\s\S]*?)\n  \};/,
     )?.[1];

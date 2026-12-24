@@ -138,6 +138,7 @@ const roleDefaultPermissions: Partial<Record<RoleCode, ReadonlySet<PermissionCod
   admin: new Set(["progress.view"]),
   head_technician: new Set(progressPermissionCodes),
   technician: new Set([
+    "jobs.view",
     "jobs.assign_supervisor",
     "progress.view",
     "progress.create",

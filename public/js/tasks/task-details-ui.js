@@ -45,19 +45,15 @@ const TaskDetailsUI = (() => {
     const canChangeStatus = typeof TaskStore.canManageItem === 'function'
       && TaskStore.canManageItem(item, 'tasks.change_status', AppAuth.getCurrentUser());
     const hasMainTechnician = typeof item.assignedUserId === 'string' && item.assignedUserId.trim() !== '';
-    const hasAssistant = typeof item.assistantUserId === 'string' && item.assistantUserId.trim() !== '';
-    const canEditStatus = canChangeStatus && hasMainTechnician && hasAssistant;
+    const canEditStatus = canChangeStatus && hasMainTechnician;
     const itemStatusOptions = itemStatusTransitions[item.status] || [];
-    const statusAssignmentMessage = !hasMainTechnician
-      ? 'กรุณากำหนด Main Technician ก่อนเปลี่ยนสถานะ S/N'
-      : !hasAssistant ? 'กรุณากำหนด Assistant ก่อนเปลี่ยนสถานะ S/N' : '';
     const itemStatusControl = canEditStatus
       ? `<select class="s-task-details-status-select" data-item-status-id="${escapeText(item.id)}" data-job-id="${escapeText(task.id)}" data-current-status="${escapeText(item.status || '')}" aria-label="เปลี่ยนสถานะ ${escapeText(serial)}" aria-describedby="item-status-feedback-${escapeText(item.id)}" ${itemStatusOptions.length === 1 ? 'disabled' : ''}>
           ${itemStatusOptions.map(value => `<option value="${value}"${item.status === value ? ' selected' : ''}>${escapeText(statusNames[value])}</option>`).join('')}
         </select>
         <span id="item-status-feedback-${escapeText(item.id)}" class="s-task-details-status-feedback" role="status" aria-live="polite"></span>`
-      : `<span class="s-job-status status-${escapeText(item.status || 'waiting')}">${escapeText(status)}</span>${canChangeStatus && statusAssignmentMessage
-        ? `<span class="s-task-details-status-feedback" role="status">${escapeText(statusAssignmentMessage)}</span>`
+      : `<span class="s-job-status status-${escapeText(item.status || 'waiting')}">${escapeText(status)}</span>${canChangeStatus && !hasMainTechnician
+        ? '<span class="s-task-details-status-feedback" role="status">กรุณากำหนด Main Technician ก่อนเปลี่ยนสถานะ S/N</span>'
         : ''}`;
     const progressAction = canViewProgress
       ? `<button class="s-progress-view" type="button" data-item-progress="${escapeText(item.id)}" data-job-id="${escapeText(task.id)}" data-serial-number="${escapeText(serial)}" data-item-status="${escapeText(item.status || '')}" data-item-assigned-user-id="${escapeText(item.assignedUserId || '')}" data-item-assistant-user-id="${escapeText(item.assistantUserId || '')}" aria-label="ดู Progress ของ ${escapeText(serial)}">ดู Progress</button>`
@@ -221,11 +217,8 @@ const TaskDetailsUI = (() => {
         select.removeAttribute('aria-busy');
         if (select.isConnected) select.disabled = itemStatusTransitions[item.status]?.length === 1;
       }
-      if (typeof onItemStatusUpdated === 'function') {
-        await onItemStatusUpdated();
-      } else {
-        renderActiveTask();
-      }
+      if (typeof onItemStatusUpdated === 'function') await onItemStatusUpdated();
+      renderActiveTask();
     });
     dialog.addEventListener('click', event => {
       if (event.target === dialog) closeDialog();

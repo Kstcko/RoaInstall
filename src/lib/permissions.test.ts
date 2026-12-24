@@ -134,6 +134,7 @@ describe("resolvePermissions", () => {
       { role: "technician", code: "jobs.update", allowed: 1 },
       { role: "technician", code: "jobs.assign_supervisor", allowed: 1 },
     ])).toEqual([
+      "jobs.view",
       "jobs.assign_supervisor",
       "progress.view",
       "progress.create",
@@ -142,7 +143,6 @@ describe("resolvePermissions", () => {
       "progress.restore",
       "progress.change_status",
       "jobs.change_status",
-      "jobs.view",
     ]);
 
     expect(resolvePermissions("intern", [
@@ -186,10 +186,13 @@ describe("resolvePermissions", () => {
       "progress.delete", "progress.restore", "progress.change_status",
     ]);
     expect(resolvePermissions("technician", [])).toEqual([
+      "jobs.view",
       "jobs.assign_supervisor",
       "progress.view", "progress.create", "progress.update",
       "progress.delete", "progress.restore", "progress.change_status", "jobs.change_status",
     ]);
+    expect(isRolePermissionGrantedByDefault("technician", "jobs.view")).toBe(true);
+    expect(isRolePermissionGrantedByDefault("technician", "jobs.update")).toBe(false);
     expect(resolvePermissions("intern", [])).toEqual(["progress.view"]);
     expect(resolvePermissions("store", [])).toEqual([]);
     expect(resolvePermissions("user", [])).toEqual([]);
@@ -229,6 +232,7 @@ describe("resolvePermissions", () => {
       { role: "technician", code: "jobs.update", allowed: 0, overrideAllowed: 1 },
       { role: "technician", code: "jobs.change_status", allowed: 0, overrideAllowed: 1 },
     ])).toEqual([
+      "jobs.view",
       "jobs.assign_supervisor",
       "progress.view",
       "progress.create",

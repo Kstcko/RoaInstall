@@ -72,14 +72,6 @@ export async function PATCH(request: Request, context: Context) {
           { status: 409 },
         );
       }
-      if (!item.assistantAssigneeId) {
-        await connection.rollback();
-        return NextResponse.json(
-          { error: "กรุณากำหนด Assistant ก่อนเปลี่ยนสถานะ S/N" },
-          { status: 409 },
-        );
-      }
-
       const assigned = [item.mainAssigneeId, item.assistantAssigneeId]
         .some((assigneeId) => assigneeId?.toLowerCase() === user.id.toLowerCase());
       if (user.role === "technician" && !assigned) {

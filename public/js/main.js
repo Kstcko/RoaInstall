@@ -1472,6 +1472,7 @@ document.addEventListener('DOMContentLoaded', async function () {
     if (!window.TaskDetailsUI) throw new Error('ไม่สามารถโหลด UI รายละเอียด SO ได้');
     window.TaskDetailsUI.setup({
       getTask: id => tasksCache.find(task => String(task.id) === String(id)),
+      canOpenReportForm,
       onItemStatusUpdated: showTasks,
       renderItemActions: (task, item) => {
         if (!TaskStore.hasPermission('tasks.assign')) return '';

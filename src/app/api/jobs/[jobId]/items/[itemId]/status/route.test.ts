@@ -52,7 +52,7 @@ describe("PATCH /api/jobs/[jobId]/items/[itemId]/status authorization", () => {
         serialNumber: "SN-001",
         itemName: "Device",
         mainAssigneeId: "33333333-3333-4333-8333-333333333333",
-        assistantAssigneeId: "44444444-4444-4444-8444-444444444444",
+        assistantAssigneeId: null,
       },
     ], []]);
   });
@@ -89,7 +89,7 @@ describe("PATCH /api/jobs/[jobId]/items/[itemId]/status authorization", () => {
     expect(mocks.connection.commit).toHaveBeenCalledOnce();
   });
 
-  it("allows an assigned main Technician to change S/N status", async () => {
+  it("allows an assigned main Technician to change S/N status without an Assistant", async () => {
     mocks.connection.execute.mockImplementation(async (query: string) => {
       if (query.includes("SELECT id FROM install_jobs")) return [[{ id: jobId }], []];
       return [[{
@@ -97,7 +97,7 @@ describe("PATCH /api/jobs/[jobId]/items/[itemId]/status authorization", () => {
         serialNumber: "SN-001",
         itemName: "Device",
         mainAssigneeId: actorId,
-        assistantAssigneeId: "44444444-4444-4444-8444-444444444444",
+        assistantAssigneeId: null,
       }], []];
     });
 
@@ -129,7 +129,7 @@ describe("PATCH /api/jobs/[jobId]/items/[itemId]/status authorization", () => {
         serialNumber: "SN-001",
         itemName: "Device",
         mainAssigneeId: actorId,
-        assistantAssigneeId: "44444444-4444-4444-8444-444444444444",
+        assistantAssigneeId: null,
       }], []];
     });
 
@@ -176,7 +176,7 @@ describe("PATCH /api/jobs/[jobId]/items/[itemId]/status authorization", () => {
         serialNumber: "SN-001",
         itemName: "Device",
         mainAssigneeId: actorId,
-        assistantAssigneeId: "44444444-4444-4444-8444-444444444444",
+        assistantAssigneeId: null,
       }], []];
     });
 
@@ -224,34 +224,6 @@ describe("PATCH /api/jobs/[jobId]/items/[itemId]/status authorization", () => {
     expect(mocks.syncJobStatusFromItems).not.toHaveBeenCalled();
     expect(mocks.connection.rollback).toHaveBeenCalledOnce();
     expect(mocks.connection.commit).not.toHaveBeenCalled();
-    },
-  );
-
-  it.each(["head_technician", "technician"])(
-    "requires an Assistant before %s can change an S/N status",
-    async (role) => {
-      mocks.getCurrentUser.mockResolvedValue({ id: actorId, role });
-      mocks.connection.execute.mockImplementation(async (query: string) => {
-        if (query.includes("SELECT id FROM install_jobs")) return [[{ id: jobId }], []];
-        return [[{
-          status: "waiting",
-          serialNumber: "SN-001",
-          itemName: "Device",
-          mainAssigneeId: actorId,
-          assistantAssigneeId: null,
-        }], []];
-      });
-
-      const { PATCH } = await import("@/app/api/jobs/[jobId]/items/[itemId]/status/route");
-      const response = await PATCH(createRequest(), { params: Promise.resolve({ jobId, itemId }) });
-
-      expect(response.status).toBe(409);
-      expect(await response.json()).toEqual({
-        error: "กรุณากำหนด Assistant ก่อนเปลี่ยนสถานะ S/N",
-      });
-      expect(mocks.syncJobStatusFromItems).not.toHaveBeenCalled();
-      expect(mocks.connection.rollback).toHaveBeenCalledOnce();
-      expect(mocks.connection.commit).not.toHaveBeenCalled();
     },
   );
 
