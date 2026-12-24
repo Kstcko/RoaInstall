@@ -15,13 +15,9 @@ const mocks = vi.hoisted(() => ({
   requirePermission: vi.fn(),
   writeAuditLog: vi.fn(),
   validateCsrfToken: vi.fn(),
-  verifyPassword: vi.fn(),
 }));
 
-vi.mock("@/lib/auth", () => ({
-  getCurrentUser: mocks.getCurrentUser,
-  verifyPassword: mocks.verifyPassword,
-}));
+vi.mock("@/lib/auth", () => ({ getCurrentUser: mocks.getCurrentUser }));
 vi.mock("@/lib/db", () => ({ getDatabase: mocks.getDatabase }));
 vi.mock("@/lib/permissions", () => ({
   requirePermission: mocks.requirePermission,
@@ -33,13 +29,11 @@ const actorId = "22222222-2222-4222-8222-222222222222";
 const otherUserId = "33333333-3333-4333-8333-333333333333";
 const jobId = "11111111-1111-4111-8111-111111111111";
 
-function createRequest(status = "progress") {
+function createRequest(status: unknown = "progress") {
   return new Request(`http://localhost/api/jobs/${jobId}/status`, {
     method: "PATCH",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(status === "done"
-      ? { status, username: "tech", password: "valid-password" }
-      : { status }),
+    body: JSON.stringify({ status }),
   });
 }
 
@@ -52,8 +46,6 @@ describe("PATCH /api/jobs/[jobId]/status assignment authorization", () => {
     mocks.requirePermission.mockResolvedValue(undefined);
     mocks.writeAuditLog.mockResolvedValue(undefined);
     mocks.validateCsrfToken.mockResolvedValue(true);
-    mocks.verifyPassword.mockResolvedValue(true);
-    mocks.execute.mockResolvedValue([[{ username: "tech", password_hash: "hash" }], []]);
     mocks.connection.execute.mockImplementation(async (query: string) => {
       if (query.includes("FROM install_jobs j WHERE j.id=? AND j.deleted_at IS NULL FOR UPDATE")) {
         return [[{
@@ -124,6 +116,17 @@ describe("PATCH /api/jobs/[jobId]/status assignment authorization", () => {
     );
   });
 
+  it("rejects requests without a session", async () => {
+    mocks.getCurrentUser.mockResolvedValue(null);
+    const { PATCH } = await import("@/app/api/jobs/[jobId]/status/route");
+
+    const response = await PATCH(createRequest(), { params: Promise.resolve({ jobId }) });
+
+    expect(response.status).toBe(401);
+    expect(mocks.requirePermission).not.toHaveBeenCalled();
+    expect(mocks.getConnection).not.toHaveBeenCalled();
+  });
+
   it("allows a head technician with permission to change an unassigned job status", async () => {
     mocks.getCurrentUser.mockResolvedValue({ id: actorId, role: "head_technician" });
     const { PATCH } = await import("@/app/api/jobs/[jobId]/status/route");
@@ -147,6 +150,28 @@ describe("PATCH /api/jobs/[jobId]/status assignment authorization", () => {
 
     expect(response.status).toBe(403);
     expect(mocks.requirePermission).toHaveBeenCalledWith(actorId, "jobs.change_status");
+    expect(mocks.getConnection).not.toHaveBeenCalled();
+  });
+
+  it("rejects an invalid SO status", async () => {
+    mocks.getCurrentUser.mockResolvedValue({ id: actorId, role: "head_technician" });
+    const { PATCH } = await import("@/app/api/jobs/[jobId]/status/route");
+
+    const response = await PATCH(createRequest("invalid"), { params: Promise.resolve({ jobId }) });
+
+    expect(response.status).toBe(400);
+    expect(mocks.validateCsrfToken).not.toHaveBeenCalled();
+    expect(mocks.getConnection).not.toHaveBeenCalled();
+  });
+
+  it("continues to require CSRF validation", async () => {
+    mocks.getCurrentUser.mockResolvedValue({ id: actorId, role: "head_technician" });
+    mocks.validateCsrfToken.mockResolvedValue(false);
+    const { PATCH } = await import("@/app/api/jobs/[jobId]/status/route");
+
+    const response = await PATCH(createRequest("done"), { params: Promise.resolve({ jobId }) });
+
+    expect(response.status).toBe(403);
     expect(mocks.getConnection).not.toHaveBeenCalled();
   });
 
@@ -195,7 +220,6 @@ describe("PATCH /api/jobs/[jobId]/status assignment authorization", () => {
 
   it("blocks closing an SO with no active S/N items", async () => {
     mocks.getCurrentUser.mockResolvedValue({ id: actorId, role: "head_technician" });
-    mocks.execute.mockResolvedValueOnce([[{ username: "tech", password_hash: "hash" }], []]);
     mocks.connection.execute.mockImplementation(async (query: string) => {
       if (query.includes("FROM install_jobs j WHERE j.id=? AND j.deleted_at IS NULL FOR UPDATE")) {
         return [[{
@@ -273,6 +297,15 @@ describe("PATCH /api/jobs/[jobId]/status assignment authorization", () => {
     expect(mocks.connection.execute).toHaveBeenCalledWith(
       "UPDATE install_jobs SET status=?,updated_by=? WHERE id=?",
       ["done", actorId, jobId],
+    );
+    expect(mocks.execute).not.toHaveBeenCalled();
+    expect(mocks.writeAuditLog).toHaveBeenCalledWith(
+      mocks.connection,
+      actorId,
+      "job.status_changed",
+      "install_job",
+      jobId,
+      { oldStatus: "progress", newStatus: "done", reauthenticated: false },
     );
   });
 

@@ -1,7 +1,7 @@
 // ไฟล์นี้เอาไว้เปลี่ยนสถานะงานติดตั้ง (รอดำเนินการ / กำลังทำ / เสร็จ)
 import { randomUUID } from "node:crypto";
 import { NextResponse } from "next/server";
-import { getCurrentUser, verifyPassword } from "@/lib/auth";
+import { getCurrentUser } from "@/lib/auth";
 import { getDatabase } from "@/lib/db";
 import { requirePermission } from "@/lib/permissions";
 import { readJsonObject } from "@/lib/request";
@@ -58,14 +58,6 @@ export async function PATCH(request: Request, context: { params: Promise<{ jobId
       return NextResponse.json({ error: "CSRF token ไม่ถูกต้องหรือขาดหายไป" }, { status: 403 });
     }
 
-    let reauthenticated = false;
-    if (next === "done") {
-      if (typeof body.username !== "string" || body.username.length > 80 || typeof body.password !== "string" || !body.password || body.password.length > 256) return NextResponse.json({ error: "ต้องยืนยัน Username และ Password" }, { status: 400 });
-      const [accounts] = await getDatabase().execute("SELECT username,password_hash FROM users WHERE id=? AND is_active=1", [user.id]);
-      const account = (accounts as { username: string; password_hash: string }[])[0];
-      if (!account || account.username !== body.username || !(await verifyPassword(body.password, account.password_hash))) return NextResponse.json({ error: "ข้อมูลยืนยันตัวตนไม่ถูกต้อง" }, { status: 401 });
-      reauthenticated = true;
-    }
     const connection = await getDatabase().getConnection();
     try {
       await connection.beginTransaction();
@@ -117,7 +109,11 @@ export async function PATCH(request: Request, context: { params: Promise<{ jobId
             [randomUUID(), recipient, "สถานะงานมีการเปลี่ยนแปลง", `งาน ${current.jobNumber} เปลี่ยนเป็น ${next}`, "install_job", jobId],
           );
         }
-        await writeAuditLog(connection, user.id, "job.status_changed", "install_job", jobId, { oldStatus: current.status, newStatus: next, reauthenticated });
+        await writeAuditLog(connection, user.id, "job.status_changed", "install_job", jobId, {
+          oldStatus: current.status,
+          newStatus: next,
+          reauthenticated: false,
+        });
       }
       await connection.commit();
     } catch (error) { await connection.rollback(); throw error; }

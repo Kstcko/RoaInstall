@@ -1213,11 +1213,7 @@ document.addEventListener('DOMContentLoaded', async function () {
           closeDialog();
           return;
         }
-        await TaskStore.updateStatus(
-          form.dataset.taskId,
-          form.dataset.newStatus,
-          credentials
-        );
+        await TaskStore.updateStatus(form.dataset.taskId, form.dataset.newStatus);
         closeDialog();
       } catch (error) {
         errorMessage.textContent = error.message || 'เปลี่ยนสถานะไม่สำเร็จ กรุณาลองใหม่อีกครั้ง';

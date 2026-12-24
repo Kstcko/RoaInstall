@@ -203,15 +203,10 @@ const TaskStore = (() => {
     await request('delete', { id });
   }
 
-  // ขอให้ API เปลี่ยนสถานะของงาน (ถ้าเป็นเสร็จแล้วต้องส่งชื่อผู้ใช้และรหัสผ่านมายืนยัน)
-  async function updateStatus(id, status, credentials = {}) {
+  // ขอให้ API เปลี่ยนสถานะ SO โดยใช้ session ปัจจุบัน
+  async function updateStatus(id, status) {
     await initialize();
-    await request('updateStatus', {
-      id,
-      status,
-      username: credentials.username,
-      password: credentials.password
-    });
+    await request('updateStatus', { id, status });
   }
 
   async function getStatusHistory(id) {

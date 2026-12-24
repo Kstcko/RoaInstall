@@ -398,15 +398,12 @@
     await apiJson(`/api/jobs/${jobId}`, { method: 'PATCH', body: JSON.stringify(patch) });
   }
 
-  // เปลี่ยนสถานะงาน ถ้าเป็นเสร็จแล้วต้องยืนยันชื่อผู้ใช้และรหัสผ่าน
+  // เปลี่ยนสถานะ SO โดยใช้ session และสิทธิ์ที่ API ตรวจสอบ
   async function updateStatus(data) {
-    const body = { status: data.status };
-    if (data.status === 'done') {
-      if (!data.username || !data.password) throw new Error('ต้องยืนยันชื่อผู้ใช้และรหัสผ่าน');
-      body.username = data.username;
-      body.password = data.password;
-    }
-    await apiJson(`/api/jobs/${data.id}/status`, { method: 'PATCH', body: JSON.stringify(body) });
+    await apiJson(`/api/jobs/${data.id}/status`, {
+      method: 'PATCH',
+      body: JSON.stringify({ status: data.status })
+    });
   }
 
   // จัดการคำสั่งงานและคืนผลลัพธ์ในรูปแบบ Response

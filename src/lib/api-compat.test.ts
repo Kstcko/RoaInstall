@@ -368,6 +368,25 @@ describe("legacy API compatibility adapter", () => {
     ]);
   });
 
+  it("changes SO status without including credentials in the request body", async () => {
+    const adapter = createAdapter([{ ok: true }]);
+
+    await adapter.api.tasks("updateStatus", {
+      id: "job-1",
+      status: "done",
+      username: "not-sent",
+      password: "not-sent",
+    });
+
+    expect(adapter.calls.map(({ url, init }) => [
+      url,
+      init?.method,
+      JSON.parse(String(init?.body)),
+    ])).toEqual([
+      ["/api/jobs/job-1/status", "PATCH", { status: "done" }],
+    ]);
+  });
+
   it.each([
     ["head_technician", true],
     ["technician", false],
