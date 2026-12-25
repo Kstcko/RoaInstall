@@ -4,6 +4,7 @@ import { getCurrentUser } from "@/lib/auth";
 import { getDatabase } from "@/lib/db";
 import { requirePermission } from "@/lib/permissions";
 import { writeAuditLog } from "@/lib/audit";
+import { syncJobStatusFromItems } from "@/lib/job-status";
 import { validateCsrfToken } from "@/lib/csrf";
 
 type RouteContext = { params: Promise<{ jobId: string; itemId: string }> };
@@ -133,6 +134,7 @@ export async function PATCH(request: Request, context: RouteContext) {
       jobId,
       deletionBatchId: item.deletionBatchId,
     });
+    await syncJobStatusFromItems(connection, jobId, user.id);
     await connection.commit();
     return NextResponse.json({ ok: true, itemId: item.id });
   } catch (error) {

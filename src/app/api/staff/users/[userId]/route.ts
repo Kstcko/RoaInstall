@@ -9,6 +9,7 @@ import {
 } from "@/lib/permissions";
 import { readJsonObject } from "@/lib/request";
 import { writeAuditLog } from "@/lib/audit";
+import { syncJobStatusFromItems } from "@/lib/job-status";
 import { validateCsrfToken } from "@/lib/csrf";
 import type { PoolConnection } from "mysql2/promise";
 import {
@@ -88,6 +89,7 @@ async function removeActiveItemAssignments(
         assistantAssigneeId: removingMain || removingAssistant ? null : item.assistantAssigneeId,
       }, actorId);
     }
+    await syncJobStatusFromItems(connection, jobId, actorId);
   }
 }
 

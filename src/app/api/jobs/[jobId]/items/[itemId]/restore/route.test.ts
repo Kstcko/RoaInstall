@@ -13,6 +13,7 @@ const mocks = vi.hoisted(() => ({
   },
   requirePermission: vi.fn(),
   writeAuditLog: vi.fn(),
+  syncJobStatusFromItems: vi.fn(),
   validateCsrfToken: vi.fn(),
 }));
 
@@ -20,6 +21,7 @@ vi.mock("@/lib/auth", () => ({ getCurrentUser: mocks.getCurrentUser }));
 vi.mock("@/lib/db", () => ({ getDatabase: mocks.getDatabase }));
 vi.mock("@/lib/permissions", () => ({ requirePermission: mocks.requirePermission }));
 vi.mock("@/lib/audit", () => ({ writeAuditLog: mocks.writeAuditLog }));
+vi.mock("@/lib/job-status", () => ({ syncJobStatusFromItems: mocks.syncJobStatusFromItems }));
 vi.mock("@/lib/csrf", () => ({ validateCsrfToken: mocks.validateCsrfToken }));
 
 const actorId = "22222222-2222-4222-8222-222222222222";
@@ -47,6 +49,7 @@ describe("PATCH /api/jobs/[jobId]/items/[itemId]/restore", () => {
     mocks.getConnection.mockResolvedValue(mocks.connection);
     mocks.requirePermission.mockResolvedValue(undefined);
     mocks.writeAuditLog.mockResolvedValue(undefined);
+    mocks.syncJobStatusFromItems.mockResolvedValue("progress");
     mocks.validateCsrfToken.mockResolvedValue(true);
     mocks.connection.execute.mockImplementation(async (query: string) => {
       if (query.includes("FROM install_jobs j")) {

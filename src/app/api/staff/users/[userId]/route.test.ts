@@ -12,6 +12,7 @@ const mocks = vi.hoisted(() => ({
   },
   requirePermission: vi.fn(),
   writeAuditLog: vi.fn(),
+  syncJobStatusFromItems: vi.fn(),
   validateCsrfToken: vi.fn(),
 }));
 
@@ -22,6 +23,7 @@ vi.mock("@/lib/permissions", async (importOriginal) => ({
   requirePermission: mocks.requirePermission,
 }));
 vi.mock("@/lib/audit", () => ({ writeAuditLog: mocks.writeAuditLog }));
+vi.mock("@/lib/job-status", () => ({ syncJobStatusFromItems: mocks.syncJobStatusFromItems }));
 vi.mock("@/lib/csrf", () => ({ validateCsrfToken: mocks.validateCsrfToken }));
 
 const actorId = "22222222-2222-4222-8222-222222222222";
@@ -143,6 +145,7 @@ describe("PATCH /api/staff/users/[userId] administrator safeguards", () => {
     mocks.getDatabase.mockReturnValue({ getConnection: vi.fn(async () => mocks.connection) });
     mocks.requirePermission.mockResolvedValue(undefined);
     mocks.writeAuditLog.mockResolvedValue(undefined);
+    mocks.syncJobStatusFromItems.mockResolvedValue("progress");
     mocks.validateCsrfToken.mockResolvedValue(true);
     mocks.connection.execute.mockImplementation(async (query: string, values?: unknown[]) => {
       const assignmentUserLock = handleAssignmentUserLocks(query, values, "admin");
