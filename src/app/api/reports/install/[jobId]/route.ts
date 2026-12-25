@@ -13,7 +13,7 @@ export async function GET(_request: Request, context: Context) {
   try {
     const user = await getCurrentUser();
     if (!user) return NextResponse.json({ error: "กรุณาเข้าสู่ระบบ" }, { status: 401 });
-    if (!["admin", "head_technician", "technician", "intern"].includes(user.role)) {
+    if (!["head_technician", "technician", "intern"].includes(user.role)) {
       return NextResponse.json({ error: "Role นี้ไม่มีสิทธิ์รายงาน" }, { status: 403 });
     }
     await requirePermission(user.id, "jobs.view");
@@ -37,12 +37,8 @@ export async function GET(_request: Request, context: Context) {
     );
     const report = (rows as Record<string, unknown>[])[0];
     if (!report) return NextResponse.json({ error: "ไม่พบ Report session ของ S/N นี้" }, { status: 404 });
-    const allowed = user.role === "intern"
-      ? report.itemStatus === "done" &&
-        typeof report.assistantAssigneeId === "string" &&
-        report.assistantAssigneeId.toLowerCase() === user.id.toLowerCase()
-      : ["admin", "head_technician", "technician"].includes(user.role) &&
-        report.itemStatus === "done";
+    const allowed = ["head_technician", "technician", "intern"].includes(user.role) &&
+      report.itemStatus === "done";
     if (!allowed) return NextResponse.json({ error: "ไม่มีสิทธิ์ดู Report session นี้" }, { status: 403 });
     return NextResponse.json({ report: { ...report, submitted: report.status === "submitted" } });
   } catch (error) {
@@ -56,10 +52,10 @@ export async function PATCH(request: Request, context: Context) {
   try {
     const user = await getCurrentUser();
     if (!user) return NextResponse.json({ error: "กรุณาเข้าสู่ระบบ" }, { status: 401 });
-    if (!["admin", "head_technician", "technician", "intern"].includes(user.role)) {
+    if (!["head_technician", "technician", "intern"].includes(user.role)) {
       return NextResponse.json({ error: "ไม่มีสิทธิ์ยืนยัน Report นี้" }, { status: 403 });
     }
-    await requirePermission(user.id, user.role === "admin" ? "users.manage" : "jobs.view");
+    await requirePermission(user.id, "jobs.view");
     const { jobId: itemId } = await context.params;
     if (!uuidPattern.test(itemId)) return NextResponse.json({ error: "รหัส S/N ไม่ถูกต้อง" }, { status: 400 });
     const body = await readJsonObject(request);
@@ -94,12 +90,6 @@ export async function PATCH(request: Request, context: Context) {
     if (session.itemStatus !== "done") {
       await connection.rollback();
       return NextResponse.json({ error: "ยืนยัน Report ได้เฉพาะ S/N ที่สถานะเสร็จแล้ว" }, { status: 409 });
-    }
-    if (user.role === "intern" && (
-      session.assistantAssigneeId?.toLowerCase() !== user.id.toLowerCase()
-    )) {
-      await connection.rollback();
-      return NextResponse.json({ error: "Intern ยืนยัน Report ได้เฉพาะ S/N ที่มอบหมายเป็น Assistant" }, { status: 403 });
     }
     if (session.status === "submitted") {
       await connection.rollback();

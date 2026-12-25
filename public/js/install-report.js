@@ -132,10 +132,17 @@ document.addEventListener('DOMContentLoaded', async () => {
       throw new Error('ข้อมูลรายการ S/N สำหรับ Report ไม่ถูกต้อง');
     }
     items = result.items;
-    isReporter = ["admin", "head_technician", "technician", "intern"].includes(session.user?.role);
+    isReporter = ["head_technician", "technician", "intern"].includes(session.user?.role);
+    if (!isReporter) {
+      form.hidden = true;
+      confirmSection.hidden = true;
+      submitButton.disabled = true;
+      message.textContent = 'Role ของคุณไม่มีสิทธิ์จัดการ Report';
+      return;
+    }
     form.hidden = false;
     successPanel.hidden = true;
-    confirmSection.hidden = !isReporter;
+    confirmSection.hidden = false;
     renderSessions(reportList.reports);
     taskSelect.replaceChildren(new Option('เลือกรายการ S/N ที่ติดตั้งเสร็จแล้ว', ''));
     items.forEach(item => {

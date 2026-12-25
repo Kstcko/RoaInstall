@@ -263,6 +263,7 @@ const TaskStore = (() => {
 
   function canManageItem(item, permission, user) {
     if (permissions[permission] !== true || !['head_technician', 'technician'].includes(user?.role)) return false;
+    if (permission === 'tasks.change_status') return true;
     if (user.role === 'head_technician') return true;
     const userId = user.id || user.userId;
     return typeof userId === 'string' && [item?.assignedUserId, item?.assistantUserId]

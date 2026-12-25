@@ -22,7 +22,7 @@ describe("GET /api/reports/install/eligible", () => {
     mocks.requirePermission.mockResolvedValue(undefined);
   });
 
-  it.each(["admin", "head_technician", "technician"])(
+  it.each(["head_technician", "technician"])(
     "returns done S/N for %s regardless of assignment",
     async (role) => {
       mocks.getCurrentUser.mockResolvedValue({ id: userId, role });
@@ -38,18 +38,27 @@ describe("GET /api/reports/install/eligible", () => {
     },
   );
 
-  it("limits Intern eligibility to done S/N assigned as Assistant", async () => {
+  it("allows Intern eligibility for every done S/N", async () => {
     mocks.getCurrentUser.mockResolvedValue({ id: userId, role: "intern" });
     const { GET } = await import("@/app/api/reports/install/eligible/route");
     const response = await GET();
     expect(response.status).toBe(200);
     const [query, values] = mocks.execute.mock.calls[0] as [string, string[]];
-    expect(query).toContain("AND i.status='done' AND ia.assistant_assignee_id=?");
-    expect(values).toEqual([userId]);
+    expect(query).toContain("i.status='done'");
+    expect(query).not.toContain("ia.assistant_assignee_id=?");
+    expect(values).toEqual([]);
   });
 
   it.each(["store", "user"])("rejects Report eligibility for %s", async (role) => {
     mocks.getCurrentUser.mockResolvedValue({ id: userId, role });
+    const { GET } = await import("@/app/api/reports/install/eligible/route");
+    const response = await GET();
+    expect(response.status).toBe(403);
+    expect(mocks.execute).not.toHaveBeenCalled();
+  });
+
+  it("rejects Admin Report eligibility", async () => {
+    mocks.getCurrentUser.mockResolvedValue({ id: userId, role: "admin" });
     const { GET } = await import("@/app/api/reports/install/eligible/route");
     const response = await GET();
     expect(response.status).toBe(403);

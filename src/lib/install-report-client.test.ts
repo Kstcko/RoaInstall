@@ -150,8 +150,8 @@ describe("Install Report client role behavior", () => {
     });
   });
 
-  it.each(["admin", "store", "head_technician", "technician", "intern", "user"])(
-    "keeps Report submission visible for %s",
+  it.each(["head_technician", "technician", "intern"])(
+    "keeps Report submission visible for allowed role %s",
     async role => {
       const report = createReport(role);
       await report.start();
@@ -160,4 +160,10 @@ describe("Install Report client role behavior", () => {
       expect(report.elements.get("submitReport")?.disabled).toBe(false);
     },
   );
+
+  it.each(["admin", "store", "user"])("hides Report submission for unauthorized role %s", async role => {
+    const report = createReport(role);
+    await report.start();
+    expect(report.elements.get("installReportForm")?.hidden).toBe(true);
+  });
 });

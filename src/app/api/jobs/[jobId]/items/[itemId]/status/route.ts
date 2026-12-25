@@ -72,13 +72,6 @@ export async function PATCH(request: Request, context: Context) {
           { status: 409 },
         );
       }
-      const assigned = [item.mainAssigneeId, item.assistantAssigneeId]
-        .some((assigneeId) => assigneeId?.toLowerCase() === user.id.toLowerCase());
-      if (user.role === "technician" && !assigned) {
-        await connection.rollback();
-        return NextResponse.json({ error: "ไม่มีสิทธิ์เปลี่ยนสถานะรายการนี้" }, { status: 403 });
-      }
-
       const nextStatus = body.status;
       const allowedTransition = item.status === nextStatus ||
         (item.status === "waiting" && nextStatus === "progress") ||

@@ -492,7 +492,7 @@ describe("job filtering and permissions", () => {
 
       const details = dom.window.document.getElementById("taskDetailsContent");
       expect(Boolean(details?.querySelector('a[href^="https://forms.office.com"]')))
-        .toBe(["admin", "head_technician", "technician", "intern"].includes(role));
+        .toBe(["head_technician", "technician", "intern"].includes(role));
     },
   );
 

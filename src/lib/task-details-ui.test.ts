@@ -560,7 +560,8 @@ describe("Read-only SO details UI", () => {
     );
     dom.window.document.getElementById("taskDetailsContent")!.innerHTML = details;
 
-    expect(dom.window.document.querySelector("#taskDetailsContent a[href='/report?itemId=item-1']")).toBeNull();
+    expect(dom.window.document.querySelector("#taskDetailsContent a[href='/report?itemId=item-1']"))
+      .toBeNull();
     expect(dom.window.document.querySelector("#taskDetailsContent .s-task-details-report-cell .s-report-link"))
       .not.toBeNull();
     expect(dom.window.document.querySelector("#taskDetailsContent a[href*='edit=']")).toBeNull();
@@ -568,7 +569,7 @@ describe("Read-only SO details UI", () => {
       .toBeNull();
   });
 
-  it("does not show Report links to Intern assigned only as Main Technician", () => {
+  it("shows Report links to Intern even when assigned only as Main Technician", () => {
     const { dom, taskDetailsUI } = createHarness({ role: "intern" });
     const completedTask = {
       ...task,
@@ -593,7 +594,7 @@ describe("Read-only SO details UI", () => {
     expect(dom.window.document.querySelector("#taskDetailsContent a[href='/report?itemId=item-1']"))
       .toBeNull();
     expect(dom.window.document.querySelector("#taskDetailsContent .s-task-details-report-cell .s-report-link"))
-      .toBeNull();
+      .not.toBeNull();
   });
 
   it("does not filter SO details by technician assignment or mutate task data", () => {

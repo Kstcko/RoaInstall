@@ -32,20 +32,14 @@ export async function GET() {
   try {
     const user = await getCurrentUser();
     if (!user) return NextResponse.json({ error: "กรุณาเข้าสู่ระบบ" }, { status: 401 });
-    if (!["admin", "head_technician", "technician", "intern"].includes(user.role)) {
+    if (!["head_technician", "technician", "intern"].includes(user.role)) {
       return NextResponse.json({ error: "Role นี้ไม่มีสิทธิ์รายงาน" }, { status: 403 });
     }
     await requirePermission(user.id, "jobs.view");
 
     const db = getDatabase();
-    const scope = ["admin", "head_technician", "technician"].includes(user.role)
-      ? ""
-      : user.role === "intern"
-        ? "AND i.status='done' AND ia.assistant_assignee_id=?"
-        : "";
-    const scopeValues = ["admin", "head_technician", "technician"].includes(user.role)
-      ? []
-      : user.role === "intern" ? [user.id] : [];
+    const scope = "";
+    const scopeValues: string[] = [];
     const [reportRows] = await db.execute(
       `SELECT rs.id,rs.item_id AS itemId,rs.form_url AS formUrl,
         rs.response_reference AS responseReference,rs.status,rs.submitted_at AS submittedAt,
@@ -70,7 +64,7 @@ export async function POST(request: Request) {
   try {
     const user = await getCurrentUser();
     if (!user) return NextResponse.json({ error: "กรุณาเข้าสู่ระบบ" }, { status: 401 });
-    if (!["admin", "head_technician", "technician", "intern"].includes(user.role)) {
+    if (!["head_technician", "technician", "intern"].includes(user.role)) {
       return NextResponse.json({ error: "Role นี้ไม่มีสิทธิ์รายงาน" }, { status: 403 });
     }
     await requirePermission(user.id, "jobs.view");
@@ -111,11 +105,6 @@ export async function POST(request: Request) {
     if (!item || item.jobDeletedAt || item.itemStatus !== "done") {
       await connection.rollback();
       return NextResponse.json({ error: "ไม่พบ S/N ที่ติดตั้งเสร็จและยังอยู่ในระบบ" }, { status: 404 });
-    }
-    if (user.role === "intern" &&
-      item.assistantAssigneeId?.toLowerCase() !== user.id.toLowerCase()) {
-      await connection.rollback();
-      return NextResponse.json({ error: "Intern รายงานได้เฉพาะ S/N ที่มอบหมายเป็น Assistant" }, { status: 403 });
     }
     const [existingRows] = await connection.execute(
       "SELECT id,status FROM report_sessions WHERE item_id=? FOR UPDATE",

@@ -7,20 +7,14 @@ export async function GET() {
   try {
     const user = await getCurrentUser();
     if (!user) return NextResponse.json({ error: "กรุณาเข้าสู่ระบบ" }, { status: 401 });
-    if (!["admin", "head_technician", "technician", "intern"].includes(user.role)) {
+    if (!["head_technician", "technician", "intern"].includes(user.role)) {
       return NextResponse.json({ error: "Role นี้ไม่มีสิทธิ์รายงาน" }, { status: 403 });
     }
     await requirePermission(user.id, "jobs.view");
 
     const db = getDatabase();
-    const scope = ["admin", "head_technician", "technician"].includes(user.role)
-      ? ""
-      : user.role === "intern"
-        ? "AND i.status='done' AND ia.assistant_assignee_id=?"
-        : "";
-    const scopeValues = ["admin", "head_technician", "technician"].includes(user.role)
-      ? []
-      : user.role === "intern" ? [user.id] : [user.id, user.id, user.id, user.id];
+    const scope = "";
+    const scopeValues: string[] = [];
     const [eligibleItems] = await db.execute(
       `SELECT i.id AS itemId,j.id AS jobId,j.job_number AS jobNumber,j.job_name AS jobName,
         i.serial_number AS serialNumber,i.item_name AS itemName,j.supervisor_id AS supervisorId,

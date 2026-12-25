@@ -21,13 +21,7 @@ const TaskDetailsUI = (() => {
 
   const canOpenReportForm = (task, item, user) => {
     if (item.status !== 'done' || !user || !TaskStore.hasPermission('jobs.view')) return false;
-    if (["admin", "head_technician", "technician"].includes(user.role)) return true;
-
-    const userId = user.id || user.userId;
-    if (typeof userId !== 'string' || !userId) return false;
-    const matchesUser = value => typeof value === 'string' && value.toLowerCase() === userId.toLowerCase();
-    if (user.role === 'intern') return matchesUser(item.assistantUserId);
-    return false;
+    return ["head_technician", "technician", "intern"].includes(user.role);
   };
 
   const renderAction = task => TaskStore.hasPermission('jobs.view')

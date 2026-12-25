@@ -57,15 +57,23 @@ describe("PATCH /api/jobs/[jobId]/items/[itemId]/status authorization", () => {
     ], []]);
   });
 
-  it("denies Technician from changing an unassigned S/N status", async () => {
+  it("allows Technician to change S/N status when Main Technician is assigned", async () => {
+    mocks.connection.execute.mockImplementation(async (query: string) => {
+      if (query.includes("SELECT id FROM install_jobs")) return [[{ id: jobId }], []];
+      return [[{
+        status: "waiting",
+        serialNumber: "SN-001",
+        itemName: "Device",
+        mainAssigneeId: "33333333-3333-4333-8333-333333333333",
+        assistantAssigneeId: null,
+      }], []];
+    });
     const { PATCH } = await import("@/app/api/jobs/[jobId]/items/[itemId]/status/route");
 
     const response = await PATCH(createRequest(), { params: Promise.resolve({ jobId, itemId }) });
 
-    expect(response.status).toBe(403);
-    expect(mocks.getConnection).toHaveBeenCalledOnce();
-    expect(mocks.connection.rollback).toHaveBeenCalledOnce();
-    expect(mocks.connection.commit).not.toHaveBeenCalled();
+    expect(response.status).toBe(200);
+    expect(mocks.connection.commit).toHaveBeenCalledOnce();
   });
 
   it("allows an assigned assistant Technician to change S/N status", async () => {
