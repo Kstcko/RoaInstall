@@ -1238,7 +1238,9 @@ document.addEventListener('DOMContentLoaded', async function () {
       });
     }
     let availableAssistants = [];
-    if (technicianSelect && editId) technicianSelect.required = true;
+    if (technicianSelect) {
+  technicianSelect.required = Boolean(editId && canAssign);
+}
     if (!canAssign || !editId) {
       if (assignmentFields) assignmentFields.hidden = true;
     } else {
